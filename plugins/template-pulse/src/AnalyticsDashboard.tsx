@@ -97,10 +97,11 @@ export function AnalyticsDashboard({
   canSearchHistory: boolean;
   onRetry: () => void;
 }) {
-  const { scope, allHistory, status, search, view, sortBy, sortDirection } =
+  const { scope, status, search, view, sortBy, sortDirection } =
     selection;
   const {
     result,
+    runQuery,
     facets,
     searchFacets,
     userRefs,
@@ -306,6 +307,7 @@ export function AnalyticsDashboard({
                   <>
                     <RunsTable
                       rows={result.items}
+                      query={runQuery}
                       userNames={userNames}
                       isStale={showLoadingIndicator}
                       sortBy={sortBy}
@@ -344,7 +346,7 @@ export function AnalyticsDashboard({
               </Flex>
             </TabPanel>
           </Tabs>
-          <ActivityChart days={result.activity} allHistory={allHistory} />
+          <ActivityChart days={result.activity} allHistory={runQuery?.allTime} />
         </Flex>
       )}
     </Flex>

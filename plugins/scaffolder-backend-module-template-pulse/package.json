@@ -28,8 +28,10 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "config.d.ts"
   ],
+  "configSchema": "config.d.ts",
   "scripts": {
     "lint": "backstage-cli package lint",
     "test": "backstage-cli package test",

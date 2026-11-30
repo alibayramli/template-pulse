@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useRouteRef } from '@backstage/frontend-plugin-api';
 import { parseEntityRef } from '@backstage/catalog-model';
 import {
@@ -14,6 +14,7 @@ import {
 } from '@backstage/ui';
 import {
   executionSortFields,
+  type ExecutionQuery,
   type ExecutionSortField,
   type ExecutionSortDirection,
   type Execution,
@@ -309,6 +310,7 @@ export function RollupTable({
 
 export function RunsTable({
   rows,
+  query,
   userNames,
   isStale = false,
   sortBy,
@@ -316,6 +318,7 @@ export function RunsTable({
   onSortChange,
 }: {
   rows: Execution[];
+  query?: ExecutionQuery;
   userNames?: Record<string, string>;
   isStale?: boolean;
   sortBy: ExecutionSortField;
@@ -422,7 +425,7 @@ export function RunsTable({
     () => ({ column: sortBy, direction: sortDirection }),
     [sortBy, sortDirection],
   );
-  const { tableProps } = useTable<(typeof data)[number]>({
+  const { tableProps, reload } = useTable<(typeof data)[number]>({
     mode: 'complete',
     data,
     // The server orders the full matching history; this hook only paginates loaded rows.
@@ -434,6 +437,7 @@ export function RunsTable({
     },
     paginationOptions: { pageSize: 20, pageSizeOptions: [20, 50, 100] },
   });
+  useEffect(() => reload(), [query, reload]);
   return (
     <section className="template-pulse-analytics-table-surface" aria-label="Runs">
       {sortBy === 'userRef' && (

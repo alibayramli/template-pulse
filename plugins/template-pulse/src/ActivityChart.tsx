@@ -28,6 +28,10 @@ export function ActivityChart({
   const step = plotWidth / Math.max(1, days.length);
   const selectedIndex = days.findIndex(day => day.date === selectedDate);
   const selectedDay = days[selectedIndex];
+  const firstDate = days[0]?.date;
+  const lastDate = days[days.length - 1]?.date;
+  const dateRange =
+    firstDate === lastDate ? firstDate : `${firstDate} to ${lastDate}`;
   const describeDay = (day: DailyActivity) =>
     `${day.date} UTC: ${day.total} runs, ${day.completed} completed, ${day.failed} failed, ${day.other} active or cancelled`;
   const emptyMessage = days.length
@@ -69,10 +73,8 @@ export function ActivityChart({
             viewBox={`0 0 ${width} 124`}
             role={days.length ? 'slider' : 'img'}
             aria-label={
-              days.length
-                ? `Daily runs from ${days[0].date} to ${
-                    days[days.length - 1].date
-                  }, UTC. Peak ${peak} runs in a day.`
+              dateRange
+                ? `Daily runs for ${dateRange}, UTC. Peak ${peak} runs in a day.`
                 : 'No daily activity in this selection.'
             }
             aria-describedby={instructionsId}
@@ -200,9 +202,10 @@ export function ActivityChart({
             {selectedDay ? describeDay(selectedDay) : emptyMessage}
           </Text>
           <Text id={instructionsId} variant="body-small" color="secondary">
-            {allHistory
-              ? 'Last 30 days (UTC). Totals include all history. '
+            {allHistory && dateRange
+              ? `Showing ${dateRange} (UTC). `
               : 'Dates use UTC. '}
+            {allHistory && 'Totals include all history. '}
             Hover, tap or use arrow keys on the chart for details.
           </Text>
         </Flex>
