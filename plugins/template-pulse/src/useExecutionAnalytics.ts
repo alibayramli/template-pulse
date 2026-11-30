@@ -40,7 +40,11 @@ export function useExecutionAnalytics(
     query: ExecutionQuery;
     revision: number;
   }>();
-  const [result, setResult] = useState<ExecutionAnalytics>();
+  const [resultState, setResult] = useState<{
+    data: ExecutionAnalytics;
+    query: ExecutionQuery;
+  }>();
+  const result = resultState?.data;
   const [facets, setFacets] = useState<ExecutionAnalytics['facets']>({
     templates: [],
     users: [],
@@ -159,13 +163,15 @@ export function useExecutionAnalytics(
       if (executionsOnly && api.getExecutions) {
         const { items, page } = await api.getExecutions(query, signal);
         if (!signal.aborted)
-          setResult(current => current && { ...current, items, page });
+          setResult(current =>
+            current && { data: { ...current.data, items, page }, query },
+          );
         return;
       }
       const data = await api.getAnalytics(query, signal);
       if (signal.aborted) return;
       resultQuery.current = { api, query: analyticsQuery, revision };
-      setResult(data);
+      setResult({ data, query });
       setFacets(data.facets);
     }
 
@@ -218,6 +224,7 @@ export function useExecutionAnalytics(
   const loadMore = async () => {
     if (
       !result?.page.hasMore ||
+      resultState?.query !== query ||
       !requestController.current ||
       requestController.current.signal.aborted ||
       loading ||
@@ -244,18 +251,21 @@ export function useExecutionAnalytics(
         : await api.getAnalytics(pageQuery, controller.signal);
       if (!controller.signal.aborted)
         setResult(previous =>
-          previous
+          previous?.query === query
             ? {
-                ...previous,
-                page: data.page,
-                items: [
-                  ...new Map(
-                    [...previous.items, ...data.items].map(item => [
-                      item.id,
-                      item,
-                    ]),
-                  ).values(),
-                ],
+                query,
+                data: {
+                  ...previous.data,
+                  page: data.page,
+                  items: [
+                    ...new Map(
+                      [...previous.data.items, ...data.items].map(item => [
+                        item.id,
+                        item,
+                      ]),
+                    ).values(),
+                  ],
+                },
               }
             : previous,
         );
@@ -268,6 +278,7 @@ export function useExecutionAnalytics(
 
   return {
     result,
+    runQuery: resultState?.query,
     facets,
     searchFacets:
       result?.window.historySource === 'database' && api.getFacets && !invalidRange
