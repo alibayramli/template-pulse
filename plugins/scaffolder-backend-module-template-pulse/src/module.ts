@@ -33,6 +33,11 @@ export const scaffolderModuleTemplatePulse = createBackendModule({
         cache,
         ...services
       }) {
+        if (
+          config.getOptionalString('templatePulse.historySource') === 'service'
+        ) {
+          return;
+        }
         if (config.getOptionalBoolean('permission.enabled') !== true)
           throw new Error(
             'Template Pulse history requires permission.enabled: true and an administrator permission policy.',
@@ -44,13 +49,9 @@ export const scaffolderModuleTemplatePulse = createBackendModule({
           config.getOptionalNumber('templatePulse.maxHistoryRows') ?? 10_000,
           { cache },
         );
-        if (
-          config.getOptionalString('templatePulse.historySource') !== 'service'
-        ) {
-          // Module init runs before the plugin. Validate only after Scaffolder
-          // has initialized and migrated its database, never before its tables exist.
-          lifecycle.addStartupHook(() => historyStore.initialize());
-        }
+        // Module init runs before the plugin. Validate only after Scaffolder
+        // has initialized and migrated its database, never before its tables exist.
+        lifecycle.addStartupHook(() => historyStore.initialize());
         const teams = new TeamMembersClient({ auth, discovery });
         httpRouter.use(createRouter({ ...services, historyStore, teams }));
       },

@@ -93,22 +93,4 @@ jobs:
       - name: Check consumer and block high or critical advisories
         run: yarn check:consumer --enforce
       - name: Publish verified archives in dependency order using npm OIDC
-        # First publish: npm login locally, then publish the verified archives (docs/publishing.md).
-        # On npmjs.com, configure EACH package's Settings > Trusted publishing:
-        # GitHub Actions; owner alibayramli; repo template-pulse; workflow publish.yml;
-        # environment blank; allow npm publish. Node 24 includes the required npm >=11.5.1.
-        # OIDC uses id-token: write above; no NPM_TOKEN or NODE_AUTH_TOKEN secret is needed.
-        shell: bash
-        run: |
-          version=$(node -p "require('./package.json').version")
-          tag=latest
-          if [[ "$version" == *-* ]]; then tag=next; fi
-          for package in \
-            template-pulse-common \
-            template-pulse-node \
-            scaffolder-backend-module-template-pulse \
-            template-pulse-backend \
-            template-pulse; do
-            npm publish "./artifacts/abayramli-backstage-plugin-${package}-${version}.tgz" \
-              --access public --tag "$tag" --provenance --registry=https://registry.npmjs.org
-          done
+        run: node scripts/publish-release.mjs
