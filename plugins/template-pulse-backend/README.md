@@ -2,7 +2,7 @@
 
 Provides template usage, success rates, and run times. Backstage permissions control who can view runs.
 
-Requires Backstage's new backend system and Node.js 22 or 24.
+Requires Backstage's new backend system and Node.js 24.x (24.15+) or 26.x (26.13+).
 
 ```sh
 yarn workspace backend add @abayramli/backstage-plugin-template-pulse-backend @abayramli/backstage-plugin-template-pulse-common

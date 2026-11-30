@@ -1,9 +1,8 @@
 import {
   ApiBlueprint,
   PageBlueprint,
+  coreApis,
   createFrontendPlugin,
-  discoveryApiRef,
-  fetchApiRef,
 } from '@backstage/frontend-plugin-api';
 import { executionsApiRef, ExecutionsClient } from './api';
 import { TemplatePulseIcon } from './TemplatePulseIcon';
@@ -13,7 +12,7 @@ const executionsApi = ApiBlueprint.make({
   params: defineParams =>
     defineParams({
       api: executionsApiRef,
-      deps: { discoveryApi: discoveryApiRef, fetchApi: fetchApiRef },
+      deps: { discoveryApi: coreApis.discovery, fetchApi: coreApis.fetch },
       factory: options => new ExecutionsClient(options),
     }),
 });

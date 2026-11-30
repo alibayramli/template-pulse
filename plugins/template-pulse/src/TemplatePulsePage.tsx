@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { useApi } from '@backstage/frontend-plugin-api';
+import { useApi, useAppSearchParams } from '@backstage/frontend-plugin-api';
 import {
   Alert,
   ButtonIcon,
@@ -26,7 +25,7 @@ import './analyticsTables.css';
 
 export function TemplatePulsePage() {
   const api = useApi(executionsApiRef);
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAppSearchParams();
   const [access, setAccess] = useState<ExecutionAccess>();
   const [error, setError] = useState<LoadError>();
   const [revision, setRevision] = useState(0);
