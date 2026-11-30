@@ -1,6 +1,6 @@
 # Publishing
 
-Use Node.js 24, npm 11.5.1 or newer, and the project's Yarn version through Corepack. Release Please updates versions and tags for you.
+Use Node.js 24.15 or newer in the 24.x line, npm 11.5.1 or newer, and the project's Yarn version through Corepack. Release Please updates versions and tags for you.
 
 ## Check your changes
 
@@ -12,7 +12,7 @@ corepack yarn check:consumer --enforce
 
 These commands check, test, build, and pack all five packages, then try installing them in a separate app. High or critical dependency vulnerabilities block the release. Packages and check results are saved in the ignored `artifacts/` folder.
 
-GitHub also checks Node.js 22 and 24 and PostgreSQL. Wait for those checks to pass.
+GitHub also checks Node.js 24 and 26 and PostgreSQL. Wait for those checks to pass.
 
 ## Set up publishing once
 

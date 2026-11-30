@@ -2,7 +2,7 @@
 
 See template usage, success rates, and run times at `/template-pulse`. Filter runs by date, template, user, or team. Use **Copy link** to share a view.
 
-Requires Backstage's new frontend system, React 18, Node.js 22 or 24, and the Template Pulse backend.
+Requires Backstage 1.57 or later with the new frontend system, React 18, Node.js 24.x (24.15+) or 26.x (26.13+), and the Template Pulse backend.
 
 ```sh
 yarn workspace app add @abayramli/backstage-plugin-template-pulse

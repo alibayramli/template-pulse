@@ -28,7 +28,7 @@ Template Pulse in Backstage with sample data.
 
 ## Add to Backstage
 
-Requires Backstage's new frontend and backend, React 18, and Node.js 22 or 24. Your app must already have Scaffolder, user sign-in, and a permission backend with a registered policy.
+Requires Backstage 1.57 or later with the new frontend and backend systems, React 18, and Node.js 24.x (24.15+) or 26.x (26.13+). Your app must already have Scaffolder, user sign-in, and a permission backend with a registered policy.
 
 Without the optional history module, Template Pulse uses your Scaffolder API and reads the latest 200 runs by default.
 

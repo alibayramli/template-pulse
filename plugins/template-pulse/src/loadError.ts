@@ -17,7 +17,7 @@ const titles: Record<LoadTarget, string> = {
 };
 
 export function getLoadError(cause: unknown, target: LoadTarget): LoadError {
-  const response = cause instanceof ResponseError ? cause : undefined;
+  const response = ResponseError.is(cause) ? cause : undefined;
   const error = response?.cause ?? (cause instanceof Error ? cause : undefined);
   const message = error?.message ?? '';
   const status = response?.statusCode;

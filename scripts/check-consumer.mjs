@@ -21,7 +21,7 @@ for (const pkg of release) {
   );
 }
 const dependencies = {
-  react: '18.3.1', 'react-dom': '18.3.1', 'react-router-dom': '6.30.6',
+  react: '18.3.1', 'react-dom': '18.3.1',
   ...Object.fromEntries(release.map(pkg => [pkg.name, `file:${path.join(artifacts, pkg.filename).replaceAll('\\', '/')}`])),
 };
 await writeFile(path.join(consumer, 'package.json'), JSON.stringify({ name: 'template-pulse-consumer-check', version: '1.0.0', private: true, dependencies }));

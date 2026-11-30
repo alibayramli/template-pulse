@@ -1,6 +1,6 @@
 # Template Pulse database history
 
-Read runs still saved in Scaffolder's database. Requires Backstage's new backend system and Node.js 22 or 24.
+Read runs still saved in Scaffolder's database. Requires Backstage's new backend system and Node.js 24.x (24.15+) or 26.x (26.13+).
 
 ```sh
 yarn workspace backend add @abayramli/backstage-plugin-scaffolder-backend-module-template-pulse
