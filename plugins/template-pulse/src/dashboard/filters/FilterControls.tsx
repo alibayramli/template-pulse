@@ -9,7 +9,8 @@ import {
   type SelectSearch,
 } from '@backstage/ui';
 import { parseEntityRef } from '@backstage/catalog-model';
-import { InfoTooltip } from './InfoTooltip';
+import type { ExecutionFacetPage } from '@abayramli/backstage-plugin-template-pulse-common';
+import { InfoTooltip } from '../../components/InfoTooltip';
 
 export function ClearIcon() {
   return (
@@ -66,7 +67,7 @@ export type EntityFilterOption = {
 export type EntityFilterSearch = (
   query: string,
   signal: AbortSignal,
-) => Promise<{ items: EntityFilterOption[]; hasMore: boolean }>;
+) => Promise<ExecutionFacetPage>;
 
 export function EntityFilterSelect({
   label,
@@ -75,6 +76,7 @@ export function EntityFilterSelect({
   options,
   onChange,
   loadOptions,
+  loadOnOpen = false,
   hasMore = false,
 }: {
   label: string;
@@ -83,10 +85,12 @@ export function EntityFilterSelect({
   options: EntityFilterOption[];
   onChange: (value: string) => void;
   loadOptions?: EntityFilterSearch;
+  loadOnOpen?: boolean;
   hasMore?: boolean;
 }) {
   const labelId = useId();
   const [search, setSearch] = useState('');
+  const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -99,7 +103,7 @@ export function EntityFilterSelect({
   }>();
   useEffect(() => setSearch(''), [value, loadOptions]);
   useEffect(() => {
-    if (!loadOptions || !search.trim()) {
+    if (!loadOptions || (loadOnOpen ? !open : !search.trim())) {
       setLoading(false);
       setFailed(false);
       return undefined;
@@ -111,7 +115,16 @@ export function EntityFilterSelect({
       loadOptions(search, controller.signal)
         .then(page => {
           if (!controller.signal.aborted)
-            setRemote({ source: loadOptions, search, ...page });
+            setRemote({
+              source: loadOptions,
+              search,
+              hasMore: page.hasMore,
+              items: page.items.map(({ id, name }) => ({
+                id,
+                label: name,
+                description: id,
+              })),
+            });
         })
         .catch(() => {
           if (!controller.signal.aborted) setFailed(true);
@@ -119,12 +132,12 @@ export function EntityFilterSelect({
         .finally(() => {
           if (!controller.signal.aborted) setLoading(false);
         });
-    }, 300);
+    }, search.trim() ? 300 : 0);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [loadOptions, search, retry]);
+  }, [loadOptions, loadOnOpen, open, search, retry]);
   const page =
     remote && remote.source === loadOptions && remote.search === search
       ? remote
@@ -134,6 +147,8 @@ export function EntityFilterSelect({
     const known = knownOptions.get(item.id);
     if (known && known.label !== known.id) return known;
     if (selectedOption?.id === item.id) return selectedOption;
+    if (item.label === item.id)
+      return { ...item, label: entityFilterName(item.id) };
     return item;
   };
   const visibleOptions = loadOptions
@@ -148,8 +163,8 @@ export function EntityFilterSelect({
     : options;
   let optionsHint: string | undefined;
   if (loadOptions && !loading && !failed) {
-    if (page?.hasMore) optionsHint = 'Refine your search';
-    else if (!search.trim() && hasMore)
+    if (page?.hasMore && search.trim()) optionsHint = 'Refine your search';
+    else if (!search.trim() && (hasMore || page?.hasMore))
       optionsHint = 'Type to find more options';
   }
   let searchConfig: SelectSearch<EntityFilterOption> | undefined;
@@ -189,6 +204,7 @@ export function EntityFilterSelect({
         size="small"
         selectionMode="single"
         value={value}
+        onOpenChange={loadOnOpen ? setOpen : undefined}
         options={
           optionsHint
             ? [{ title: optionsHint, options: visibleOptions }]

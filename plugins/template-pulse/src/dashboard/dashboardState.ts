@@ -45,6 +45,18 @@ export function recentRange(days: number, end = today('UTC')) {
   return { start: end.subtract({ days: days - 1 }), end };
 }
 
+export function validateRange(
+  { start, end }: DashboardSelection['range'],
+  currentDate = today('UTC'),
+) {
+  if (start.compare(end) > 0)
+    return 'The end date cannot be before the start date.';
+  if (start.add({ days: 365 }).compare(end) < 0)
+    return 'Choose a range of up to 366 days.';
+  if (end.compare(currentDate) > 0) return 'Choose today or an earlier end date.';
+  return undefined;
+}
+
 // The URL is the single source of truth, including browser Back/Forward.
 export function readSelection(
   params: URLSearchParams,
@@ -65,14 +77,8 @@ export function readSelection(
     /^\d{4}-\d{2}-\d{2}$/.test(to)
   ) {
     try {
-      const start = parseDate(from);
-      const end = parseDate(to);
-      if (
-        start.compare(end) <= 0 &&
-        start.add({ days: 365 }).compare(end) >= 0 &&
-        end.compare(currentDate) <= 0
-      )
-        range = { start, end };
+      const dates = { start: parseDate(from), end: parseDate(to) };
+      if (!validateRange(dates, currentDate)) range = dates;
     } catch {
       // An old or edited link can always recover to the default date range.
     }

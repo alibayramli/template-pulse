@@ -3,7 +3,7 @@ import {
   createBackendModule,
 } from '@backstage/backend-plugin-api';
 import { TeamMembersClient } from '@abayramli/backstage-plugin-template-pulse-node';
-import { DatabaseHistoryStore } from './historyStore';
+import { DatabaseHistoryStore } from './history/historyStore';
 import { createRouter } from './router';
 
 /** Retained execution analytics hosted inside the Scaffolder plugin. @public */

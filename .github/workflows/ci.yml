@@ -45,7 +45,7 @@ jobs:
         if: matrix.node == 24
         run: yarn check:consumer
       - name: Verify PostgreSQL history
-        run: yarn workspace @abayramli/backstage-plugin-scaffolder-backend-module-template-pulse test --watch=false --runInBand src/historyStore.test.ts
+        run: yarn workspace @abayramli/backstage-plugin-scaffolder-backend-module-template-pulse test --watch=false --runInBand src/history/historyStore.test.ts
         env:
           TEMPLATE_PULSE_TEST_POSTGRES_URL: postgresql://template_pulse_test:template_pulse_test@localhost:5432/template_pulse_test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

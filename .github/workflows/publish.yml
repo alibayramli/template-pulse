@@ -87,7 +87,7 @@ jobs:
       - run: yarn backstage-cli repo fix --check --publish
       - run: yarn verify:release
       - name: Verify PostgreSQL history
-        run: yarn workspace @abayramli/backstage-plugin-scaffolder-backend-module-template-pulse test --watch=false --runInBand src/historyStore.test.ts
+        run: yarn workspace @abayramli/backstage-plugin-scaffolder-backend-module-template-pulse test --watch=false --runInBand src/history/historyStore.test.ts
         env:
           TEMPLATE_PULSE_TEST_POSTGRES_URL: postgresql://template_pulse_test:template_pulse_test@localhost:5432/template_pulse_test
       - name: Check consumer and block high or critical advisories

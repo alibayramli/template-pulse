@@ -4,6 +4,7 @@ import { ResponseError } from '@backstage/errors';
 import { CatalogClient } from '@backstage/catalog-client';
 import {
   stringifyEntityRef,
+  type Entity,
   type GroupEntity,
   type UserEntity,
 } from '@backstage/catalog-model';
@@ -42,6 +43,7 @@ export interface ExecutionsApi {
     signal?: AbortSignal,
   ): Promise<Record<string, string>>;
   getTeams?(signal?: AbortSignal): Promise<{ id: string; name: string }[]>;
+  searchTeams?(search: string, signal?: AbortSignal): Promise<ExecutionFacetPage>;
 }
 
 /** @public */
@@ -55,6 +57,26 @@ function queryParams(query: ExecutionQuery, initial?: Record<string, string>) {
     if (value !== undefined && value !== '' && value !== false)
       params.set(key, String(value));
   return params;
+}
+
+const teamFields = [
+  'metadata.name',
+  'metadata.namespace',
+  'metadata.title',
+  'spec.profile.displayName',
+];
+
+function teamOption(entity: Entity) {
+  const displayName = (entity as GroupEntity).spec?.profile?.displayName;
+  return {
+    id: stringifyEntityRef(entity),
+    name:
+      displayName?.trim() || entity.metadata.title?.trim() || entity.metadata.name,
+  };
+}
+
+function byName(a: { name: string }, b: { name: string }) {
+  return a.name.localeCompare(b.name);
 }
 
 /** @public */
@@ -101,59 +123,56 @@ export class ExecutionsClient implements ExecutionsApi {
     return this.get<ExecutionFacetPage>(`/facets?${params}`, signal);
   }
 
-  async getUserNames(refs: string[], signal?: AbortSignal) {
-    const catalog = new CatalogClient({
+  private catalog(signal?: AbortSignal) {
+    return new CatalogClient({
       discoveryApi: this.options.discoveryApi,
       fetchApi: {
         fetch: (input, init) =>
           this.options.fetchApi.fetch(input, { ...init, signal }),
       },
     });
-    const { items } = await catalog.getEntitiesByRefs({
+  }
+
+  async getUserNames(refs: string[], signal?: AbortSignal) {
+    const { items } = await this.catalog(signal).getEntitiesByRefs({
       entityRefs: refs,
-      fields: ['kind', 'metadata', 'spec.profile.displayName'],
+      fields: ['kind', 'metadata.title', 'spec.profile.displayName'],
     });
     const names: Record<string, string> = {};
     items.forEach((entity, index) => {
       if (entity?.kind.toLowerCase() !== 'user') return;
       const displayName = (entity as UserEntity).spec?.profile?.displayName;
-      const name = displayName?.trim() || entity.metadata.title?.trim();
+      const name = displayName?.trim() || entity.metadata?.title?.trim();
       if (name) names[refs[index]] = name;
     });
     return names;
   }
 
-  async getTeams(signal?: AbortSignal) {
-    const catalog = new CatalogClient({
-      discoveryApi: this.options.discoveryApi,
-      fetchApi: {
-        fetch: (input, init) =>
-          this.options.fetchApi.fetch(input, { ...init, signal }),
-      },
-    });
-    const teams: { id: string; name: string }[] = [];
-    for await (const entities of catalog.streamEntities({
+  async searchTeams(search: string, signal?: AbortSignal) {
+    const { items, pageInfo } = await this.catalog(signal).queryEntities({
       filter: { kind: 'Group' },
-      fields: [
-        'kind',
-        'metadata.name',
-        'metadata.namespace',
-        'metadata.title',
-        'spec.profile.displayName',
-      ],
+      fields: ['kind', ...teamFields],
+      fullTextFilter: search.trim()
+        ? { term: search.trim(), fields: teamFields }
+        : undefined,
+      limit: 50,
+      totalItems: 'exclude',
+    });
+    return {
+      items: items.map(teamOption).sort(byName),
+      hasMore: Boolean(pageInfo.nextCursor),
+    };
+  }
+
+  async getTeams(signal?: AbortSignal) {
+    const teams: { id: string; name: string }[] = [];
+    for await (const entities of this.catalog(signal).streamEntities({
+      filter: { kind: 'Group' },
+      fields: ['kind', ...teamFields],
     })) {
-      for (const entity of entities) {
-        const displayName = (entity as GroupEntity).spec?.profile?.displayName;
-        teams.push({
-          id: stringifyEntityRef(entity),
-          name:
-            displayName?.trim() ||
-            entity.metadata.title?.trim() ||
-            entity.metadata.name,
-        });
-      }
+      teams.push(...entities.map(teamOption));
     }
-    return teams.sort((a, b) => a.name.localeCompare(b.name));
+    return teams.sort(byName);
   }
 
   private async get<T>(path: string, signal?: AbortSignal): Promise<T> {

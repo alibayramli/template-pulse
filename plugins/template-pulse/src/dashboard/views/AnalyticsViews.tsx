@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import { useRouteRef } from '@backstage/frontend-plugin-api';
 import { parseEntityRef } from '@backstage/catalog-model';
 import {
@@ -11,19 +11,19 @@ import {
   TooltipTrigger,
   useTable,
   type ColumnConfig,
+  type PagePagination,
 } from '@backstage/ui';
 import {
   executionSortFields,
-  type ExecutionQuery,
   type ExecutionSortField,
   type ExecutionSortDirection,
   type Execution,
   type ExecutionRollup,
 } from '@abayramli/backstage-plugin-template-pulse-common';
-import { entityRouteRef, taskRouteRef } from './routes';
+import { entityRouteRef, taskRouteRef } from '../../routes';
 import { formatDate, formatDuration, formatRate, sortRows } from './history';
-import { statusLabel } from './dashboardState';
-import { entityFilterName } from './FilterControls';
+import { statusLabel } from '../dashboardState';
+import { entityFilterName } from '../filters/FilterControls';
 
 function EntityLink({
   entityRef,
@@ -310,7 +310,7 @@ export function RollupTable({
 
 export function RunsTable({
   rows,
-  query,
+  pagination,
   userNames,
   isStale = false,
   sortBy,
@@ -318,7 +318,7 @@ export function RunsTable({
   onSortChange,
 }: {
   rows: Execution[];
-  query?: ExecutionQuery;
+  pagination: PagePagination;
   userNames?: Record<string, string>;
   isStale?: boolean;
   sortBy: ExecutionSortField;
@@ -421,23 +421,6 @@ export function RunsTable({
       ),
     },
   ];
-  const sort = useMemo(
-    () => ({ column: sortBy, direction: sortDirection }),
-    [sortBy, sortDirection],
-  );
-  const { tableProps, reload } = useTable<(typeof data)[number]>({
-    mode: 'complete',
-    data,
-    // The server orders the full matching history; this hook only paginates loaded rows.
-    sort,
-    onSortChange: descriptor => {
-      const field = String(descriptor.column) as ExecutionSortField;
-      if (executionSortFields.includes(field) && descriptor.direction)
-        onSortChange({ sortBy: field, sortDirection: descriptor.direction });
-    },
-    paginationOptions: { pageSize: 20, pageSizeOptions: [20, 50, 100] },
-  });
-  useEffect(() => reload(), [query, reload]);
   return (
     <section className="template-pulse-analytics-table-surface" aria-label="Runs">
       {sortBy === 'userRef' && (
@@ -448,7 +431,16 @@ export function RunsTable({
       <Table
         className="template-pulse-analytics-table template-pulse-analytics-runs-table"
         columnConfig={columns}
-        {...tableProps}
+        data={data}
+        pagination={pagination}
+        sort={{
+          descriptor: { column: sortBy, direction: sortDirection },
+          onSortChange: descriptor => {
+            const field = String(descriptor.column) as ExecutionSortField;
+            if (executionSortFields.includes(field) && descriptor.direction)
+              onSortChange({ sortBy: field, sortDirection: descriptor.direction });
+          },
+        }}
         isStale={isStale}
         emptyState={
           <Text color="secondary">No runs match these filters.</Text>

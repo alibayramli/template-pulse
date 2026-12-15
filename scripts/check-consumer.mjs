@@ -24,7 +24,14 @@ const dependencies = {
   react: '18.3.1', 'react-dom': '18.3.1',
   ...Object.fromEntries(release.map(pkg => [pkg.name, `file:${path.join(artifacts, pkg.filename).replaceAll('\\', '/')}`])),
 };
-await writeFile(path.join(consumer, 'package.json'), JSON.stringify({ name: 'template-pulse-consumer-check', version: '1.0.0', private: true, dependencies }));
+// version-bridge 1.1.0 declares an unused v6 peer. Use the frontend API's
+// supported v7 range until Backstage drops that constraint (GHSA-x8j4-g9rr-8j87).
+const overrides = {
+  '@backstage/version-bridge': { 'react-router-dom@^6.30.2': '^7.18.7' },
+};
+await writeFile(path.join(consumer, 'package.json'), JSON.stringify({
+  name: 'template-pulse-consumer-check', version: '1.0.0', private: true, dependencies, overrides,
+}));
 // Locate npm's JS entry point in standard Node installations, including setup-node.
 const nodeDirectory = path.dirname(process.execPath);
 const npmCli = [

@@ -1,7 +1,7 @@
 import { Card, CardBody, Flex, Skeleton, Text } from '@backstage/ui';
 import type { ExecutionMetrics } from '@abayramli/backstage-plugin-template-pulse-common';
 import { formatDuration, formatRate } from './history';
-import { InfoTooltip } from './InfoTooltip';
+import { InfoTooltip } from '../../components/InfoTooltip';
 
 export function AnalyticsSkeleton() {
   return (

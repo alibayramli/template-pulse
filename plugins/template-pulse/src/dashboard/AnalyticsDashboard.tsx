@@ -12,18 +12,20 @@ import {
   Tooltip,
   TooltipTrigger,
 } from '@backstage/ui';
-import { ActivityChart } from './ActivityChart';
-import { RollupTable, RunsTable } from './AnalyticsViews';
-import { AnalyticsSkeleton, AnalyticsSummary } from './AnalyticsSummary';
-import { DashboardFilters } from './DashboardFilters';
-import { HistoryCoverage } from './HistoryCoverage';
+import { ActivityChart } from './views/ActivityChart';
+import { RollupTable, RunsTable } from './views/AnalyticsViews';
+import { AnalyticsSkeleton, AnalyticsSummary } from './views/AnalyticsSummary';
+import { DashboardFilters } from './filters/DashboardFilters';
+import { HistoryCoverage } from './views/HistoryCoverage';
 import {
   statusOptions,
   type DashboardSelection,
   type ChangeSelection,
 } from './dashboardState';
-import { EntityFilterSelect, ResetIcon } from './FilterControls';
-import { useExecutionAnalytics } from './useExecutionAnalytics';
+import { EntityFilterSelect, ResetIcon } from './filters/FilterControls';
+import { useExecutionAnalytics } from './hooks/useExecutionAnalytics';
+import { useRunPagination } from './hooks/useRunPagination';
+import { useUserNames } from './hooks/useUserNames';
 
 const SEARCH_DEBOUNCE_MS = 600;
 
@@ -104,23 +106,25 @@ export function AnalyticsDashboard({
     runQuery,
     facets,
     searchFacets,
-    userRefs,
-    userNames,
-    teams,
-    teamsError,
-    error,
+    error: analyticsError,
     loading,
-    loadingMore,
     updatingExecutions,
     showLoadingIndicator,
-    invalidRange,
-    loadMore,
   } = useExecutionAnalytics(selection, revision);
+  const runs = useRunPagination(
+    result,
+    loading || analyticsError ? undefined : runQuery,
+  );
+  const { userRefs, userNames } = useUserNames(
+    selection.user,
+    facets.users,
+    view === 'users' ? result?.users : undefined,
+    view === 'runs' ? runs.rows : undefined,
+    revision,
+  );
+  const error = analyticsError ?? (view === 'runs' ? runs.error : undefined);
+  const showRuns = error?.target !== 'executions';
   const hasExecutionFilters = Boolean(search || status !== 'any');
-  const canLoadMore =
-    result?.page.hasMore &&
-    !result.page.continuationUnavailable &&
-    error?.target !== 'analytics';
   const metrics = result?.summary;
   const updateMessage = showLoadingIndicator
     ? `Updating ${
@@ -138,9 +142,6 @@ export function AnalyticsDashboard({
         searchFacets={searchFacets}
         userRefs={userRefs}
         userNames={userNames}
-        teams={teams}
-        teamsError={teamsError}
-        invalidRange={invalidRange}
       />
       {error && (
         <Flex direction="column" gap="2">
@@ -152,11 +153,11 @@ export function AnalyticsDashboard({
           {error.retryable && (
             <Button
               variant="secondary"
-              isDisabled={loading || loadingMore}
-              onPress={error.target === 'pagination' ? loadMore : onRetry}
+              isDisabled={loading || runs.loading}
+              onPress={error.target === 'pagination' ? runs.retry : onRetry}
             >
               {error.target === 'pagination'
-                ? 'Retry loading more runs'
+                ? 'Retry loading runs'
                 : 'Reload this view'}
             </Button>
           )}
@@ -177,7 +178,7 @@ export function AnalyticsDashboard({
         </div>
       )}
       {loading && !result && <AnalyticsSkeleton />}
-      {result && metrics && !invalidRange && (
+      {result && metrics && (
         <Flex
           className="template-pulse-analytics-results"
           direction="column"
@@ -271,17 +272,21 @@ export function AnalyticsDashboard({
                     color="secondary"
                     role="status"
                     aria-atomic="true"
-                    aria-busy={loading}
-                    data-updating={showLoadingIndicator || undefined}
+                    aria-busy={loading || runs.loading}
+                    data-updating={
+                      showLoadingIndicator || runs.loading || undefined
+                    }
                   >
-                    {hasExecutionFilters ? (
-                      <>
-                        <strong>{result.page.total}</strong> matching runs
-                        <span> · {metrics.total} total</span>
-                      </>
-                    ) : (
-                      <>{result.page.total} runs</>
-                    )}
+                    {showRuns &&
+                      (hasExecutionFilters ? (
+                        <>
+                          <strong>{result.page.total}</strong> matching runs
+                          <span> · {metrics.total} total</span>
+                        </>
+                      ) : (
+                        <>{result.page.total} runs</>
+                      ))}
+                    {runs.loading && <span> · Loading runs…</span>}
                     {showLoadingIndicator && updatingExecutions && (
                       <span className="template-pulse-analytics-search-status">
                         <span
@@ -296,50 +301,28 @@ export function AnalyticsDashboard({
                 {metrics.total > 0 &&
                   result.page.total === 0 &&
                   !loading &&
-                  error?.target !== 'executions' && (
+                  showRuns && (
                     <Alert
                       status="info"
                       title="No runs match these filters"
                       description="Choose a wider date range or reset filters."
                     />
                   )}
-                {error?.target !== 'executions' && (
+                {showRuns && (
                   <>
                     <RunsTable
-                      rows={result.items}
-                      query={runQuery}
+                      rows={runs.rows}
+                      pagination={runs.pagination}
                       userNames={userNames}
-                      isStale={showLoadingIndicator}
+                      isStale={showLoadingIndicator || runs.loading}
                       sortBy={sortBy}
                       sortDirection={sortDirection}
                       onSortChange={onChange}
                     />
-                    {result.page.continuationUnavailable && (
+                    {runs.continuationUnavailable && (
                       <Text variant="body-small" color="secondary" role="status">
                         Narrow the run filters to load more results.
                       </Text>
-                    )}
-                    {canLoadMore && (
-                      <Flex
-                        align="center"
-                        justify="between"
-                        gap="3"
-                        style={{ flexWrap: 'wrap' }}
-                      >
-                        <Text variant="body-small" color="secondary">
-                          {result.items.length} of {result.page.total}{' '}
-                          runs loaded
-                        </Text>
-                        <Button
-                          variant="secondary"
-                          isDisabled={loadingMore || loading}
-                          onPress={loadMore}
-                        >
-                          {loadingMore
-                            ? 'Loading more runs…'
-                            : 'Load more runs'}
-                        </Button>
-                      </Flex>
                     )}
                   </>
                 )}

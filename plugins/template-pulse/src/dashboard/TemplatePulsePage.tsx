@@ -12,16 +12,16 @@ import {
   TooltipTrigger,
 } from '@backstage/ui';
 import type { ExecutionAccess } from '@abayramli/backstage-plugin-template-pulse-common';
-import { executionsApiRef } from './api';
+import { executionsApiRef } from '../api/ExecutionsApi';
 import { AnalyticsDashboard } from './AnalyticsDashboard';
 import {
   readSelection,
   writeSelection,
   type ChangeSelection,
 } from './dashboardState';
-import { getLoadError, type LoadError } from './loadError';
+import { getLoadError, type LoadError } from '../api/loadError';
 import './dashboard.css';
-import './analyticsTables.css';
+import './views/analyticsTables.css';
 
 export function TemplatePulsePage() {
   const api = useApi(executionsApiRef);
