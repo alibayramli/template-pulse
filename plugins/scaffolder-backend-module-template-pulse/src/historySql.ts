@@ -1,9 +1,18 @@
 import type { Knex } from 'knex';
 import type {
   DailyActivity,
+  ExecutionFacet,
   ExecutionMetrics,
   ExecutionQuery,
 } from '@abayramli/backstage-plugin-template-pulse-common';
+import {
+  buildDailyActivity,
+  compareExecutionRollups,
+  executionRollupName,
+  executionSearchTerms,
+  executionSuccessRate,
+} from '@abayramli/backstage-plugin-template-pulse-node';
+import { applyDateRange } from './historySources';
 import type { RunHistoryQuery } from './historyWorkload';
 
 export function isoDate(value: Date | string) {
@@ -72,17 +81,38 @@ export function executionProjection(
     .select(db.raw(`CASE WHEN ${timed} THEN ${elapsed} END AS duration_ms`));
 }
 
+export const FACET_LIMIT = 100;
+
+function literalPattern(value: string) {
+  return `%${value.toLowerCase().replace(/[!%_]/g, char => `!${char}`)}%`;
+}
+
+export function facetChoices(db: Knex, source: Knex.QueryBuilder, facet: ExecutionFacet, search = '') {
+  const choices = facet === 'template'
+    ? db.from(db.from(source.clone().as('authorized')).select(
+        'template_ref AS id',
+        'template_name AS name',
+        db.raw('ROW_NUMBER() OVER (PARTITION BY template_ref ORDER BY created_at DESC, id DESC) AS latest_rank'),
+      ).as('ranked_choices')).select('id', 'name').where('latest_rank', 1)
+    : db.from(source.clone().as('choices')).distinct('user_ref AS id', 'user_ref AS name').whereNotNull('user_ref').whereNot('user_ref', '');
+  const result = db.from(choices.as('facet_choices')).select('id', 'name');
+  if (search) {
+    const pattern = literalPattern(search);
+    result.where(builder => builder
+      .whereRaw("LOWER(id) LIKE ? ESCAPE '!'", [pattern])
+      .orWhereRaw("LOWER(name) LIKE ? ESCAPE '!'", [pattern]));
+  }
+  return result.orderByRaw('LOWER(name) ASC').orderBy('id').limit(FACET_LIMIT + 1);
+}
+
 /** Search is literal, parameterized and limited to the same public metadata as service history. */
 export function filterExecutionDetails(
   query: Knex.QueryBuilder,
   filters: { status?: string; query?: string },
 ) {
   if (filters.status) query.where('status', filters.status);
-  for (const term of filters.query
-    ?.toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean) ?? []) {
-    const pattern = `%${term.replace(/[!%_]/g, value => `!${value}`)}%`;
+  for (const term of executionSearchTerms(filters.query)) {
+    const pattern = literalPattern(term);
     query.andWhere(builder => {
       for (const column of [
         'id',
@@ -172,8 +202,7 @@ export function mapMetrics(row: Record<string, unknown>): ExecutionMetrics {
     users: count('users'),
     templates: count('templates'),
     timedCompleted: count('timed_completed'),
-    successRate:
-      completed + failed ? (100 * completed) / (completed + failed) : undefined,
+    successRate: executionSuccessRate(completed, failed),
     averageMs:
       row.average_ms === null || row.average_ms === undefined
         ? undefined
@@ -217,16 +246,13 @@ export async function readSummaryAndRollups(
   const userRows = metricRows.filter(row => row.kind === 'user');
   const rollups = (results: typeof templateRows, kind: 'template' | 'user') =>
     results.slice(0, maxHistoryRows)
-      .map(row => {
-        const userName = row.id === 'unknown' ? 'Unknown user' : (row.id as string);
-        return {
-          id: row.id as string,
-          name: kind === 'template' ? (row.name as string) : userName,
-          lastRun: isoDate(row.last_run),
-          ...mapMetrics(row),
-        };
-      })
-      .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+      .map(row => ({
+        id: row.id as string,
+        name: executionRollupName(kind, row.id, row.name),
+        lastRun: isoDate(row.last_run),
+        ...mapMetrics(row),
+      }))
+      .sort(compareExecutionRollups);
   return {
     summary: mapMetrics(summaryRow),
     templates: rollups(templateRows, 'template'),
@@ -249,24 +275,18 @@ export async function readDailyActivity(
   const date = postgres
     ? "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')"
     : 'substr(created_at, 1, 10)';
-  const dailyRows = await run(db.from(cohort.as('cohort'))
-    .where('created_at', '>=', postgres ? range.from : range.from.slice(0, 19).replace('T', ' '))
-    .where('created_at', '<', postgres ? range.to : range.to.slice(0, 19).replace('T', ' '))
+  const source = db.from(cohort.as('cohort'));
+  applyDateRange(source, 'created_at', postgres, range);
+  const dailyRows = await run(source
     .select(db.raw(`${date} AS date`))
     .select(db.raw('COUNT(*) AS total'))
     .select(db.raw("SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed"))
     .select(db.raw("SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed"))
     .groupBy('date'));
-  const daily = new Map(dailyRows.map(row => [row.date, row]));
-  const activity: DailyActivity[] = [];
-  const end = Date.parse(range.to);
-  for (let day = Date.parse(range.from); day < end; day += 86_400_000) {
-    const dayKey = new Date(day).toISOString().slice(0, 10);
-    const row = daily.get(dayKey);
-    const total = Number(row?.total ?? 0);
-    const completed = Number(row?.completed ?? 0);
-    const failed = Number(row?.failed ?? 0);
-    activity.push({ date: dayKey, total, completed, failed, other: total - completed - failed });
-  }
-  return activity;
+  const counts = new Map(dailyRows.map(row => [row.date as string, {
+    total: Number(row.total),
+    completed: Number(row.completed),
+    failed: Number(row.failed),
+  }]));
+  return buildDailyActivity(range, counts);
 }

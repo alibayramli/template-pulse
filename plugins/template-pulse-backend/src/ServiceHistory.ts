@@ -78,7 +78,7 @@ async function readTiming(
   credentials: BackstageCredentials,
   { scaffolder, cache, logger }: ServiceHistoryOptions,
   signal: AbortSignal,
-  timingBudget: { remainingBytes: number },
+  timingBudget: { remainingRequests: number; remainingBytes: number },
 ): Promise<number | undefined> {
   signal.throwIfAborted();
   try {
@@ -91,7 +91,9 @@ async function readTiming(
     signal.throwIfAborted();
     logger.debug(`Execution timing cache read failed for task ${task.id}`);
   }
-  if (timingBudget.remainingBytes <= 0) return undefined;
+  if (timingBudget.remainingRequests <= 0 || timingBudget.remainingBytes <= 0)
+    return undefined;
+  timingBudget.remainingRequests--;
 
   let durationMs: number | null = null;
   try {
@@ -147,11 +149,14 @@ export class ServiceHistory implements ExecutionHistory {
   ): Promise<ExecutionAnalytics> {
     const { cohort, metadata, sourceTotal, more, addTimings } =
       await this.readTasks(query, credentials, maxTasks, signal);
-    // Hidden failed and cancelled runs don't contribute to timing metrics.
+    // Resolve summary timings before detail-only runs can spend the budget.
+    const completed = cohort.filter(row => row.status === 'completed');
+    const others = cohort.filter(row => row.status !== 'completed');
+    const timedCompleted = await addTimings(completed);
     const visible = query.status || query.query
-      ? new Set(filterExecutions(cohort, query))
+      ? new Set(filterExecutions(others, query))
       : undefined;
-    const rows = await addTimings(cohort, visible);
+    const rows = timedCompleted.concat(await addTimings(others, visible));
     rows.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
     const result: ExecutionAnalytics = {
       scope: query.scope,
@@ -276,7 +281,8 @@ export class ServiceHistory implements ExecutionHistory {
         (!query.userRef || row.userRef === query.userRef)
       );
     });
-    const timingBudget = { remainingBytes: 16 * 1024 * 1024 };
+    // Scaffolder exposes events per task. Only cache misses that start a request count.
+    const timingBudget = { remainingRequests: 20, remainingBytes: 16 * 1024 * 1024 };
     const timingFor = async (task: Task): Promise<number | undefined> => {
       // Share only the duration after each caller's task listing has been authorized.
       const key = JSON.stringify([
@@ -305,7 +311,7 @@ export class ServiceHistory implements ExecutionHistory {
         rows,
         async row => {
           if (!['completed', 'failed', 'cancelled'].includes(row.status)) return row;
-          if (row.status !== 'completed' && visible && !visible.has(row)) return row;
+          if (visible && !visible.has(row)) return row;
           const durationMs = await timingFor(tasks.get(row.id)!);
           return durationMs === undefined ? row : { ...row, durationMs };
         },
