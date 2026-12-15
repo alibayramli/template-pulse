@@ -13,8 +13,9 @@ import type {
 } from '@abayramli/backstage-plugin-template-pulse-common';
 import {
   executionProjection,
-  FACET_LIMIT,
-  facetChoices,
+  FILTER_OPTION_LIMIT,
+  filterOptionsQuery,
+  type FilterSearch,
   filterExecutionDetails,
   isoDate,
   orderExecutionDetails,
@@ -136,7 +137,7 @@ export class DatabaseHistoryStore {
     const { items, page, snapshotIds } = await this.workload.run(
       db, postgres, signal, async (transaction, run) => {
         const sources = executionSources(transaction, postgres, query, callerRef, decision);
-        if (!postgres) await this.guardSqliteRows(transaction, sources.cohortMetadata, run);
+        if (!postgres) await this.guardSqliteRows(transaction, sources.filteredRuns, run);
         return this.readMatchingPage(transaction, postgres, sources, query, limit, run);
       },
     );
@@ -198,45 +199,48 @@ export class DatabaseHistoryStore {
 
   private async guardSqliteRows(db: Knex, source: Knex.QueryBuilder, run: RunHistoryQuery) {
     // Native synchronous SQLite statements cannot be interrupted by a timer.
-    // Check a bounded set of IDs before timing projections or facet windows.
+    // Check a bounded set of IDs before timing projections or filter queries.
     const bounded = source.clone().clearSelect().select('t.id').limit(50_001);
     const count = await run(db.from(bounded.as('bounded_history')).count({ total: '*' }).first());
     if (Number(count?.total ?? 0) > 50_000)
       throw new ServiceUnavailableError('SQLite history analytics cover up to 50000 runs per request. Narrow the date range or filters and try again.');
   }
 
-  async searchFacets(
+  async searchFilterOptions(
     query: HistoryQuery,
     callerRef: string,
     decision: QueryPermissionResponse,
-    facet: ExecutionFacet,
-    search: string,
+    options: FilterSearch,
     signal?: AbortSignal,
   ): Promise<ExecutionFacetPage> {
     this.validateAccess(query, decision);
     const db = await this.getDatabase();
     const postgres = this.isPostgres(db);
     return this.workload.run(db, postgres, signal, (transaction, run) =>
-      this.readFacet(transaction, postgres, query, callerRef, decision, facet, run, search),
+      this.readFilterOptions(transaction, postgres, query, callerRef, decision, run, options),
     );
   }
 
-  private async readFacet(
+  private async readFilterOptions(
     db: Knex,
     postgres: boolean,
     query: HistoryQuery,
     callerRef: string,
     decision: QueryPermissionResponse,
-    facet: ExecutionFacet,
     run: RunHistoryQuery,
-    search = '',
+    options: FilterSearch,
   ): Promise<ExecutionFacetPage> {
-    const { cohortMetadata } = executionSources(db, postgres, query, callerRef, decision, facet);
-    if (!postgres) await this.guardSqliteRows(db, cohortMetadata, run);
-    const choices = await run(facetChoices(db, cohortMetadata, facet, search));
+    const { filteredRuns } = executionSources(
+      db, postgres, query, callerRef, decision, options.filter,
+    );
+    if (!postgres) await this.guardSqliteRows(db, filteredRuns, run);
+    const choices = await run(filterOptionsQuery(db, filteredRuns, options));
     return {
-      items: choices.slice(0, FACET_LIMIT).map(row => ({ id: row.id, name: row.name })),
-      hasMore: choices.length > FACET_LIMIT,
+      items: choices.slice(0, FILTER_OPTION_LIMIT).map(row => ({
+        id: row.id,
+        name: options.userNames?.get(row.id) ?? row.name,
+      })),
+      hasMore: choices.length > FILTER_OPTION_LIMIT,
     };
   }
 
@@ -287,19 +291,19 @@ export class DatabaseHistoryStore {
   private async readMatchingPage(
     db: Knex,
     postgres: boolean,
-    sources: { cohortMetadata: Knex.QueryBuilder; pageMetadata: Knex.QueryBuilder },
+    sources: ReturnType<typeof executionSources>,
     query: HistoryQuery,
     limit: number,
     run: RunHistoryQuery,
     snapshot?: { ids: string[]; offset: number },
-    cohortTotal?: number,
+    summaryTotal?: number,
   ) {
     const details = filterExecutionDetails(
-      db.from(sources.cohortMetadata.clone().as('cohort')), query,
+      db.from(sources.filteredRuns.clone().as('filtered_runs')), query,
     );
     const offset = snapshot?.offset ?? query.offset ?? 0;
     const knownTotal = snapshot?.ids.length ??
-      (query.status || query.query ? undefined : cohortTotal);
+      (query.status || query.query ? undefined : summaryTotal);
     const total = knownTotal ?? Number(
       (await run(details.clone().count({ total: '*' }).first()))?.total ?? 0,
     );
@@ -314,8 +318,8 @@ export class DatabaseHistoryStore {
       // Only elapsed sorting needs completion events for every matching execution.
       let sortableDetails = details;
       if (query.sortBy === 'durationMs') {
-        const executions = executionProjection(db, sources.cohortMetadata, postgres);
-        sortableDetails = filterExecutionDetails(db.from(executions.as('cohort')), query);
+        const executions = executionProjection(db, sources.filteredRuns, postgres);
+        sortableDetails = filterExecutionDetails(db.from(executions.as('filtered_runs')), query);
       }
       const orderedIds = orderExecutionDetails(sortableDetails.select('id'), query);
       if (page.hasMore && total <= MAX_SNAPSHOT_IDS) {
@@ -343,28 +347,28 @@ export class DatabaseHistoryStore {
     // A transaction has one connection; execute its statements sequentially.
     const sources = executionSources(db, postgres, query, callerRef, decision);
     if (!postgres) {
-      await this.guardSqliteRows(db, sources.cohortMetadata, run);
+      await this.guardSqliteRows(db, sources.filteredRuns, run);
     }
     const { summary, templates, users, rollupsTruncated, oldestAt } = await readSummaryAndRollups(
-      db, postgres, sources.cohortMetadata, this.maxHistoryRows, run,
+      db, postgres, sources.filteredRuns, this.maxHistoryRows, run,
     );
-    // Each facet ignores its own filter. Reuse rollups only for a complete, matching list.
-    const loadChoices = (facet: ExecutionFacet) =>
-      this.readFacet(db, postgres, query, callerRef, decision, facet, run);
+    // A dropdown ignores its own selection, so we can only reuse a complete, unfiltered list.
+    const loadChoices = (filter: ExecutionFacet) =>
+      this.readFilterOptions(db, postgres, query, callerRef, decision, run, { filter });
     const templateChoices =
-      !query.templateRef && !rollupsTruncated.templates && templates.length <= FACET_LIMIT
+      !query.templateRef && !rollupsTruncated.templates && templates.length <= FILTER_OPTION_LIMIT
         ? { items: templates, hasMore: false }
         : await loadChoices('template');
     // User rollups can include an extra group for tasks with no creator.
     const userChoices =
       !query.userRef && !rollupsTruncated.users &&
-      users.length <= FACET_LIMIT && users.length === summary.users
+      users.length <= FILTER_OPTION_LIMIT && users.length === summary.users
         ? { items: users, hasMore: false }
         : await loadChoices('user');
     const { items, page, snapshotIds } = await this.readMatchingPage(
       db, postgres, sources, query, limit, run, snapshot, summary.total,
     );
-    const activity = await readDailyActivity(db, postgres, sources.cohortMetadata, query, run);
+    const activity = await readDailyActivity(db, postgres, sources.filteredRuns, query, run);
     return { snapshotIds, analytics: {
       scope: query.scope,
       items,

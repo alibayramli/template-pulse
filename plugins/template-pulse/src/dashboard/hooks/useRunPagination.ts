@@ -6,6 +6,7 @@ import type {
   ExecutionQuery,
 } from '@abayramli/backstage-plugin-template-pulse-common';
 import { executionsApiRef } from '../../api/ExecutionsApi';
+import { pageLabel } from '../views/history';
 import { getLoadError, type LoadError } from '../../api/loadError';
 
 type RunPage = Pick<ExecutionAnalytics, 'items' | 'page'>;
@@ -105,8 +106,8 @@ export function useRunPagination(first?: RunPage, query?: ExecutionQuery) {
     offset: start,
     totalCount: page?.total,
     getLabel: () =>
-      rows.length
-        ? `${start + 1} - ${start + rows.length} of ${page?.total}`
+      rows.length && page
+        ? pageLabel(start, rows.length, page.total)
         : `0 of ${page?.total ?? 0}`,
     hasNextPage:
       canMove && (hasNext || Boolean(page?.hasMore && !continuationUnavailable)),

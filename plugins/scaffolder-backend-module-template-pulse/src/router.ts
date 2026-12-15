@@ -13,12 +13,13 @@ import {
 } from '@abayramli/backstage-plugin-template-pulse-node';
 import Router from 'express-promise-router';
 import type { DatabaseHistoryStore } from './history/historyStore';
+import { FILTER_OPTION_LIMIT } from './history/historySql';
 
 export function createRouter(options: {
   httpAuth: HttpAuthService;
   permissions: PermissionsService;
   historyStore: DatabaseHistoryStore;
-  teams: Pick<TeamMembersClient, 'getMembers'>;
+  teams: Pick<TeamMembersClient, 'getMembers' | 'searchUserNames'>;
 }) {
   const { httpAuth, permissions, historyStore } = options;
   const router = Router();
@@ -58,10 +59,20 @@ export function createRouter(options: {
             : undefined;
           const historyQuery = teamMembers ? { ...query, teamMembers } : query;
           const caller = credentials.principal.userEntityRef;
-          if (request.method === 'searchFacets')
-            return historyStore.searchFacets(
-              historyQuery, caller, decision, request.facet, request.search, signal,
+          if (request.method === 'searchFacets') {
+            // Keep reference search available if the catalog is offline.
+            const { facet: filter, search } = request;
+            const userNames = filter === 'user' && search
+              ? await options.teams.searchUserNames(search, credentials, FILTER_OPTION_LIMIT, signal)
+                  .catch(() => {
+                    signal.throwIfAborted();
+                    return undefined;
+                  })
+              : undefined;
+            return historyStore.searchFilterOptions(
+              historyQuery, caller, decision, { filter, search, userNames }, signal,
             );
+          }
           return historyStore[request.method](
             historyQuery, caller, decision, Number(limit), signal,
           );

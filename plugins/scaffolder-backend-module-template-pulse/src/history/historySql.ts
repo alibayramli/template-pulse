@@ -47,7 +47,7 @@ export function orderExecutionDetails<T extends Knex.QueryBuilder>(
 /** Project only execution metadata and timing; task specs and event bodies stay in SQL. */
 export function executionProjection(
   db: Knex,
-  cohort: Knex.QueryBuilder,
+  filteredRuns: Knex.QueryBuilder,
   postgres: boolean,
   purpose: 'details' | 'metrics' = 'details',
 ) {
@@ -60,7 +60,7 @@ export function executionProjection(
     .whereRaw('?? >= ??', ['e.created_at', 't.created_at'])
     .whereIn('e.event_type', ['completion', 'cancelled'])
     .whereRaw(`COALESCE(${eventStatus}, t.status) = t.status`);
-  const metadata = cohort.clone().select(finishedAt.as('finished_at'));
+  const metadata = filteredRuns.clone().select(finishedAt.as('finished_at'));
   // Only successful runs contribute timings to the summary and rollups.
   const timed = purpose === 'metrics'
     ? "status = 'completed'"
@@ -81,28 +81,47 @@ export function executionProjection(
     .select(db.raw(`CASE WHEN ${timed} THEN ${elapsed} END AS duration_ms`));
 }
 
-export const FACET_LIMIT = 100;
+export const FILTER_OPTION_LIMIT = 100;
 
 function literalPattern(value: string) {
   return `%${value.toLowerCase().replace(/[!%_]/g, char => `!${char}`)}%`;
 }
 
-export function facetChoices(db: Knex, source: Knex.QueryBuilder, facet: ExecutionFacet, search = '') {
-  const choices = facet === 'template'
+export type FilterSearch = {
+  filter: ExecutionFacet;
+  search?: string;
+  userNames?: ReadonlyMap<string, string>;
+};
+
+export function filterOptionsQuery(
+  db: Knex,
+  source: Knex.QueryBuilder,
+  { filter, search, userNames }: FilterSearch,
+) {
+  const choices = filter === 'template'
     ? db.from(db.from(source.clone().as('authorized')).select(
         'template_ref AS id',
         'template_name AS name',
         db.raw('ROW_NUMBER() OVER (PARTITION BY template_ref ORDER BY created_at DESC, id DESC) AS latest_rank'),
       ).as('ranked_choices')).select('id', 'name').where('latest_rank', 1)
     : db.from(source.clone().as('choices')).distinct('user_ref AS id', 'user_ref AS name').whereNotNull('user_ref').whereNot('user_ref', '');
-  const result = db.from(choices.as('facet_choices')).select('id', 'name');
+  const result = db.from(choices.as('filter_options')).select('id', 'name');
   if (search) {
     const pattern = literalPattern(search);
-    result.where(builder => builder
-      .whereRaw("LOWER(id) LIKE ? ESCAPE '!'", [pattern])
-      .orWhereRaw("LOWER(name) LIKE ? ESCAPE '!'", [pattern]));
+    result.where(builder => {
+      builder.whereRaw("LOWER(id) LIKE ? ESCAPE '!'", [pattern]);
+      if (filter === 'template') {
+        builder.orWhereRaw("LOWER(name) LIKE ? ESCAPE '!'", [pattern]);
+        return;
+      }
+      if (userNames?.size) builder.orWhereIn('id', [...userNames.keys()]);
+      if (/\s/.test(search))
+        builder.orWhereRaw("LOWER(id) LIKE ? ESCAPE '!'", [
+          literalPattern(search.replace(/\s+/g, '-')),
+        ]);
+    });
   }
-  return result.orderByRaw('LOWER(name) ASC').orderBy('id').limit(FACET_LIMIT + 1);
+  return result.orderByRaw('LOWER(name) ASC').orderBy('id').limit(FILTER_OPTION_LIMIT + 1);
 }
 
 /** Search is literal, parameterized and limited to the same public metadata as service history. */
@@ -217,13 +236,13 @@ export function mapMetrics(row: Record<string, unknown>): ExecutionMetrics {
 export async function readSummaryAndRollups(
   db: Knex,
   postgres: boolean,
-  cohort: Knex.QueryBuilder,
+  filteredRuns: Knex.QueryBuilder,
   maxHistoryRows: number,
   run: RunHistoryQuery,
 ) {
   // Materialize completion timings once for the three aggregations.
-  const executions = executionProjection(db, cohort, postgres, 'metrics');
-  const metricSource = db.select('*').from('execution_cohort');
+  const executions = executionProjection(db, filteredRuns, postgres, 'metrics');
+  const metricSource = db.select('*').from('filtered_runs');
   const summaryQuery = metricsQuery(db, metricSource, postgres)
     .select(db.raw('MIN(created_at) AS oldest_at'))
     .select(db.raw("'summary' AS kind, NULL AS id, NULL AS name, MAX(created_at) AS last_run"));
@@ -235,7 +254,7 @@ export async function readSummaryAndRollups(
     'total', 'completed', 'failed', 'cancelled', 'active', 'users', 'templates',
     'timed_completed', 'average_ms', 'p95_ms', 'oldest_at', 'kind', 'id', 'name', 'last_run',
   ];
-  const metricRows = await run(db.withMaterialized('execution_cohort', executions)
+  const metricRows = await run(db.withMaterialized('filtered_runs', executions)
     .from(summaryQuery.as('summary')).select(metricColumns)
     .unionAll([
       db.from(groupedMetrics('template').as('templates')).select(metricColumns),
@@ -268,14 +287,14 @@ export async function readSummaryAndRollups(
 export async function readDailyActivity(
   db: Knex,
   postgres: boolean,
-  cohort: Knex.QueryBuilder,
+  filteredRuns: Knex.QueryBuilder,
   range: Pick<ExecutionQuery, 'from' | 'to'>,
   run: RunHistoryQuery,
 ): Promise<DailyActivity[]> {
   const date = postgres
     ? "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')"
     : 'substr(created_at, 1, 10)';
-  const source = db.from(cohort.as('cohort'));
+  const source = db.from(filteredRuns.as('filtered_runs'));
   applyDateRange(source, 'created_at', postgres, range);
   const dailyRows = await run(source
     .select(db.raw(`${date} AS date`))

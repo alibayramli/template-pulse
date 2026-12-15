@@ -64,7 +64,7 @@ export function executionSources(
   query: HistoryQuery,
   callerRef: string,
   decision: QueryPermissionResponse,
-  facet?: ExecutionFacet,
+  filterToSkip?: ExecutionFacet,
 ) {
   const json = (column: string, path: string[]) =>
     postgres
@@ -93,7 +93,7 @@ export function executionSources(
   if (decision.result === AuthorizeResult.CONDITIONAL)
     applyConditions(base, decision.conditions);
   if (query.scope === 'mine') base.whereRaw(`${userRef} = ?`, [callerRef]);
-  else if (facet !== 'user' && query.userRef) base.whereRaw(`${userRef} = ?`, [query.userRef]);
+  else if (filterToSkip !== 'user' && query.userRef) base.whereRaw(`${userRef} = ?`, [query.userRef]);
   if (query.teamMembers) {
     if (query.teamMembers.length)
       base.whereRaw(
@@ -103,7 +103,7 @@ export function executionSources(
     else base.whereRaw('1 = 0');
   }
 
-  // Membership intersects task permissions before any counts or facets.
+  // Membership intersects task permissions before any counts or filter options.
   const metadata = (source: Knex.QueryBuilder) =>
     source
       .clone()
@@ -116,9 +116,9 @@ export function executionSources(
         db.raw(`${userRef} AS user_ref`),
       );
 
-  const cohort = base.clone();
-  if (!query.allTime) applyDateRange(cohort, 't.created_at', postgres, query);
-  if (facet !== 'template' && query.templateRef)
-    cohort.whereRaw(`${templateRef} = ?`, [query.templateRef]);
-  return { cohortMetadata: metadata(cohort), pageMetadata: metadata(base) };
+  const filtered = base.clone();
+  if (!query.allTime) applyDateRange(filtered, 't.created_at', postgres, query);
+  if (filterToSkip !== 'template' && query.templateRef)
+    filtered.whereRaw(`${templateRef} = ?`, [query.templateRef]);
+  return { filteredRuns: metadata(filtered), pageMetadata: metadata(base) };
 }

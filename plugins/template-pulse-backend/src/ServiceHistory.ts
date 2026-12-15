@@ -147,11 +147,11 @@ export class ServiceHistory implements ExecutionHistory {
     maxTasks: number,
     signal = AbortSignal.timeout(30_000),
   ): Promise<ExecutionAnalytics> {
-    const { cohort, metadata, sourceTotal, more, addTimings } =
+    const { filteredRuns, metadata, sourceTotal, more, addTimings } =
       await this.readTasks(query, credentials, maxTasks, signal);
     // Resolve summary timings before detail-only runs can spend the budget.
-    const completed = cohort.filter(row => row.status === 'completed');
-    const others = cohort.filter(row => row.status !== 'completed');
+    const completed = filteredRuns.filter(row => row.status === 'completed');
+    const others = filteredRuns.filter(row => row.status !== 'completed');
     const timedCompleted = await addTimings(completed);
     const visible = query.status || query.query
       ? new Set(filterExecutions(others, query))
@@ -198,10 +198,10 @@ export class ServiceHistory implements ExecutionHistory {
     maxTasks: number,
     signal = AbortSignal.timeout(30_000),
   ) {
-    const { cohort, addTimings } = await this.readTasks(
+    const { filteredRuns, addTimings } = await this.readTasks(
       query, credentials, maxTasks, signal,
     );
-    const rows = await addTimings(filterExecutions(cohort, query));
+    const rows = await addTimings(filterExecutions(filteredRuns, query));
     signal.throwIfAborted();
     return paginateExecutions(rows, query, maxTasks);
   }
@@ -270,9 +270,9 @@ export class ServiceHistory implements ExecutionHistory {
     const metadata = [...tasks.values()].map(taskMetadata);
     const from = Date.parse(query.from);
     const to = Date.parse(query.to);
-    // Apply cohort filters before reading timings; execution search/status are detail-only.
+    // Apply dashboard filters before fetching timings. Search and status only affect the run list.
     // The public Scaffolder service does not support these filters itself.
-    const cohort = metadata.filter(row => {
+    const filteredRuns = metadata.filter(row => {
       const date = Date.parse(row.createdAt);
       return (
         date >= from &&
@@ -317,6 +317,6 @@ export class ServiceHistory implements ExecutionHistory {
         },
         signal,
       );
-    return { cohort, metadata, sourceTotal, more, addTimings };
+    return { filteredRuns, metadata, sourceTotal, more, addTimings };
   }
 }
