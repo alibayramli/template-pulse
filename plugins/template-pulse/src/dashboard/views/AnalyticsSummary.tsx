@@ -1,9 +1,9 @@
 import { Card, CardBody, Flex, Skeleton, Text } from '@backstage/ui';
 import type { ExecutionMetrics } from '@abayramli/backstage-plugin-template-pulse-common';
-import { formatDuration, formatRate } from './history';
+import { formatCount, formatDuration, formatRate, runCount } from './history';
 import { InfoTooltip } from '../../components/InfoTooltip';
 
-export function AnalyticsSkeleton() {
+export function AnalyticsSkeleton({ personal }: { personal: boolean }) {
   return (
     <Flex
       className="template-pulse-analytics-skeleton"
@@ -12,7 +12,7 @@ export function AnalyticsSkeleton() {
       aria-hidden="true"
     >
       <div className="template-pulse-analytics-metrics">
-        {Array.from({ length: 4 }, (_, index) => (
+        {Array.from({ length: personal ? 3 : 4 }, (_, index) => (
           <Card className="template-pulse-analytics-metric" key={index}>
             <CardBody>
               <Skeleton width="55%" height={24} />
@@ -53,7 +53,7 @@ function Metric({
 }: {
   label: string;
   value: string;
-  hint: string;
+  hint?: string;
   explanation: string;
 }) {
   return (
@@ -66,41 +66,49 @@ function Metric({
         <Text className="template-pulse-analytics-metric-value" weight="bold">
           {value}
         </Text>
-        <Text variant="body-small" color="secondary">
-          {hint}
-        </Text>
+        {hint && (
+          <Text variant="body-small" color="secondary">
+            {hint}
+          </Text>
+        )}
       </CardBody>
     </Card>
   );
 }
 
-export function AnalyticsSummary({ metrics }: { metrics: ExecutionMetrics }) {
+export function AnalyticsSummary({
+  metrics,
+  personal,
+}: {
+  metrics: ExecutionMetrics;
+  personal: boolean;
+}) {
+  const templates = `${formatCount(metrics.templates)} ${metrics.templates === 1 ? 'template' : 'templates'}`;
   return (
     <div className="template-pulse-analytics-metrics">
       <Metric
         label="Runs"
-        value={String(metrics.total)}
-        hint={`${metrics.templates} templates · ${metrics.active} active · ${metrics.cancelled} cancelled`}
+        value={formatCount(metrics.total)}
+        hint={`${templates} · ${formatCount(metrics.active)} active · ${formatCount(metrics.cancelled)} cancelled`}
         explanation="All runs for the selected dates, templates and users."
       />
-      <Metric
-        label="Template users"
-        value={String(metrics.users)}
-        hint="Users who ran a template"
-        explanation="Number of users who ran these templates."
-      />
+      {!personal && (
+        <Metric
+          label="Template users"
+          value={formatCount(metrics.users)}
+          explanation="Number of users who ran these templates."
+        />
+      )}
       <Metric
         label="Success rate"
         value={formatRate(metrics.successRate)}
-        hint={`${metrics.completed} completed · ${metrics.failed} failed`}
+        hint={`${formatCount(metrics.completed)} completed · ${formatCount(metrics.failed)} failed`}
         explanation="Successful runs out of completed and failed runs."
       />
       <Metric
         label="Average successful run time"
         value={formatDuration(metrics.averageMs)}
-        hint={`P95 ${formatDuration(metrics.p95Ms)} · ${
-          metrics.timedCompleted
-        } runs with timing data`}
+        hint={`P95 ${formatDuration(metrics.p95Ms)} · ${runCount(metrics.timedCompleted)} with timing data`}
         explanation="Includes waiting time. P95: 95% of measured successful runs finished within this time. — means no timing data."
       />
     </div>

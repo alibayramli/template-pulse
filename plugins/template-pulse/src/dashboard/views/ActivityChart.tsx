@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Card, CardBody, Flex, Text } from '@backstage/ui';
 import type { DailyActivity } from '@abayramli/backstage-plugin-template-pulse-common';
+import { today } from '@internationalized/date';
+import { formatCount, runCount } from './history';
 
 export function ActivityChart({
   days,
@@ -32,11 +34,11 @@ export function ActivityChart({
   const lastDate = days[days.length - 1]?.date;
   const dateRange =
     firstDate === lastDate ? firstDate : `${firstDate} to ${lastDate}`;
+  const windowLabel = lastDate === today('UTC').toString()
+    ? `Last ${days.length} ${days.length === 1 ? 'day' : 'days'}`
+    : dateRange;
   const describeDay = (day: DailyActivity) =>
-    `${day.date} UTC: ${day.total} runs, ${day.completed} completed, ${day.failed} failed, ${day.other} active or cancelled`;
-  const emptyMessage = days.length
-    ? 'Select a day to see totals.'
-    : 'No daily activity in this selection.';
+    `${day.date} UTC · ${runCount(day.total)}, ${formatCount(day.completed)} completed, ${formatCount(day.failed)} failed, ${formatCount(day.other)} active or cancelled`;
   const ticks = days.length
     ? [
         ...new Set([
@@ -54,7 +56,7 @@ export function ActivityChart({
         <Flex direction="column" gap="2">
           <Flex justify="between" gap="3" style={{ flexWrap: 'wrap' }}>
             <Text as="h2" variant="title-small">
-              Daily activity
+              Daily activity{allHistory && windowLabel && ` · ${windowLabel}`}
             </Text>
             <Flex gap="3" style={{ flexWrap: 'wrap' }}>
               <Text variant="body-small" color="success">
@@ -74,7 +76,7 @@ export function ActivityChart({
             role={days.length ? 'slider' : 'img'}
             aria-label={
               dateRange
-                ? `Daily runs for ${dateRange}, UTC. Peak ${peak} runs in a day.`
+                ? `Daily runs for ${dateRange}, UTC. Peak ${runCount(peak)} in a day.`
                 : 'No daily activity in this selection.'
             }
             aria-describedby={instructionsId}
@@ -116,7 +118,7 @@ export function ActivityChart({
             className="template-pulse-analytics-activity-chart"
           >
             <text x="0" y="15" fontSize="12" fill="var(--bui-fg-secondary)">
-              {max}
+              {formatCount(max)}
             </text>
             <line
               x1="28"
@@ -199,14 +201,12 @@ export function ActivityChart({
             variant="body-small"
             color="secondary"
           >
-            {selectedDay ? describeDay(selectedDay) : emptyMessage}
-          </Text>
-          <Text id={instructionsId} variant="body-small" color="secondary">
-            {allHistory && dateRange
-              ? `Showing ${dateRange} (UTC). `
-              : 'Dates use UTC. '}
-            {allHistory && 'Totals include all history. '}
-            Hover, tap or use arrow keys on the chart for details.
+            <span id={instructionsId} hidden={Boolean(selectedDay)}>
+              {days.length
+                ? 'Hover, tap or use arrow keys for daily totals (UTC).'
+                : 'No daily activity in this selection.'}
+            </span>
+            {selectedDay && describeDay(selectedDay)}
           </Text>
         </Flex>
       </CardBody>

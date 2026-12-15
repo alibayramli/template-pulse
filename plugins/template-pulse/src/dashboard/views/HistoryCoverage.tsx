@@ -1,4 +1,5 @@
 import { Alert } from '@backstage/ui';
+import { runCount } from './history';
 import type { ExecutionAnalytics } from '@abayramli/backstage-plugin-template-pulse-common';
 
 export function HistoryCoverage({
@@ -12,9 +13,7 @@ export function HistoryCoverage({
     <Alert
       status="warning"
       title="Older runs are excluded"
-      description={`History is limited to the latest ${window.limit} ${
-        window.limit === 1 ? 'run' : 'runs'
-      }. Totals and rates may be incomplete. Ask your administrator to enable full history.`}
+      description={`History is limited to the latest ${runCount(window.limit)}. Totals and rates may be incomplete. Ask your administrator to enable full history.`}
     />
   );
 }

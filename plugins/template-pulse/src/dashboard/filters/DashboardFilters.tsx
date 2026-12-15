@@ -12,12 +12,9 @@ import {
   TooltipTrigger,
 } from '@backstage/ui';
 import { parseDate, today } from '@internationalized/date';
-import type {
-  ExecutionAnalytics,
-  ExecutionFacet,
-  ExecutionFacetPage,
-} from '@abayramli/backstage-plugin-template-pulse-common';
+import type { ExecutionAnalytics } from '@abayramli/backstage-plugin-template-pulse-common';
 import { executionsApiRef } from '../../api/ExecutionsApi';
+import { entityName } from '../views/history';
 import {
   recentRange,
   validateRange,
@@ -27,7 +24,6 @@ import {
 import {
   EntityFilterSelect,
   ResetIcon,
-  entityFilterName,
   type EntityFilterSearch,
 } from './FilterControls';
 
@@ -42,19 +38,11 @@ function TeamFilter({
   const loadTeams = useMemo<EntityFilterSearch | undefined>(() => {
     if (api.searchTeams) return api.searchTeams.bind(api);
     if (!api.getTeams) return undefined;
-    // Older API implementations only expose the full list.
     const getTeams = api.getTeams.bind(api);
-    let teams: ExecutionFacetPage['items'];
-    return async (search, signal) => {
-      teams ??= await getTeams(signal);
-      const term = search.trim().toLowerCase();
-      return {
-        items: teams.filter(({ id, name }) =>
-          `${name} ${id}`.toLowerCase().includes(term),
-        ),
-        hasMore: false,
-      };
-    };
+    return async (_, signal) => ({
+      items: await getTeams(signal),
+      hasMore: false,
+    });
   }, [api]);
   const options = [{ id: 'any', label: 'All teams' }];
   if (value !== 'any') options.push({ id: value, label: value });
@@ -79,34 +67,24 @@ export function DashboardFilters({
   selection,
   onChange,
   canSearchHistory,
-  facets,
+  filterOptions,
   userRefs,
   userNames,
-  searchFacets,
+  loadTemplates,
+  loadUsers,
 }: {
   selection: DashboardSelection;
   onChange: ChangeSelection;
   canSearchHistory: boolean;
-  facets: ExecutionAnalytics['facets'];
+  filterOptions: ExecutionAnalytics['facets'];
   userRefs: string[];
   userNames: Record<string, string>;
-  searchFacets?: (
-    facet: ExecutionFacet,
-    search: string,
-    signal: AbortSignal,
-  ) => Promise<ExecutionFacetPage>;
+  loadTemplates?: EntityFilterSearch;
+  loadUsers?: EntityFilterSearch;
 }) {
   const { scope, range, allHistory, template, user, team } = selection;
   const [rangeWarning, setRangeWarning] = useState<string>();
   const [draftRange, setDraftRange] = useState(range);
-  const loadTemplates = useMemo(
-    () => searchFacets?.bind(null, 'template'),
-    [searchFacets],
-  );
-  const loadUsers = useMemo(
-    () => searchFacets?.bind(null, 'user'),
-    [searchFacets],
-  );
   const rangeStart = range.start.toString();
   const rangeEnd = range.end.toString();
   useEffect(() => {
@@ -122,7 +100,7 @@ export function DashboardFilters({
           range.end.compare(preset.end) === 0
         );
       });
-  const templateOptions = [...facets.templates];
+  const templateOptions = [...filterOptions.templates];
   if (
     template !== 'any' &&
     !templateOptions.some(item => item.id === template)
@@ -139,8 +117,8 @@ export function DashboardFilters({
   const userOptions = userRefs
     .map(id => ({
       id,
-      label: userNames[id] ?? entityFilterName(id),
-      description: userNames[id] ? entityFilterName(id) : undefined,
+      label: userNames[id] ?? entityName(id, 'user'),
+      description: userNames[id] ? entityName(id, 'user') : undefined,
     }))
     .sort((a, b) => a.label.localeCompare(b.label));
   const canResetDashboard = Boolean(
@@ -308,7 +286,7 @@ export function DashboardFilters({
               value={template}
               onChange={value => onChange({ template: value })}
               loadOptions={loadTemplates}
-              hasMore={facets.hasMore?.templates}
+              hasMore={filterOptions.hasMore?.templates}
               options={[
                 { id: 'any', label: 'All templates' },
                 ...templateOptions.map(item => ({
@@ -330,7 +308,7 @@ export function DashboardFilters({
                 value={user}
                 onChange={value => onChange({ user: value })}
                 loadOptions={loadUsers}
-                hasMore={facets.hasMore?.users}
+                hasMore={filterOptions.hasMore?.users}
                 options={[{ id: 'any', label: 'All users' }, ...userOptions]}
               />
             )}

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useRouteRef } from '@backstage/frontend-plugin-api';
 import { parseEntityRef } from '@backstage/catalog-model';
 import {
@@ -9,7 +9,6 @@ import {
   Text,
   Tooltip,
   TooltipTrigger,
-  useTable,
   type ColumnConfig,
   type PagePagination,
 } from '@backstage/ui';
@@ -21,9 +20,37 @@ import {
   type ExecutionRollup,
 } from '@abayramli/backstage-plugin-template-pulse-common';
 import { entityRouteRef, taskRouteRef } from '../../routes';
-import { formatDate, formatDuration, formatRate, sortRows } from './history';
-import { statusLabel } from '../dashboardState';
-import { entityFilterName } from '../filters/FilterControls';
+import {
+  entityName,
+  formatCount,
+  formatDate,
+  formatDuration,
+  formatRate,
+  pageLabel,
+  runCount,
+} from './history';
+import {
+  tablePageSizes,
+  statusLabel,
+  type TableSettings,
+} from '../dashboardState';
+
+function usePageStart(offset: number | undefined) {
+  const section = useRef<HTMLElement>(null);
+  const previous = useRef(offset);
+  useLayoutEffect(() => {
+    const table = section.current;
+    if (
+      previous.current !== offset &&
+      table &&
+      table.getBoundingClientRect().top < 0
+    ) {
+      table.scrollIntoView({ block: 'start' });
+    }
+    previous.current = offset;
+  }, [offset]);
+  return section;
+}
 
 function EntityLink({
   entityRef,
@@ -56,11 +83,6 @@ function EntityLink({
   ) : (
     <Text>{text}</Text>
   );
-}
-
-function entityName(ref: string | undefined, kind: 'template' | 'user') {
-  if (!ref || ref === 'unknown') return `Unknown ${kind}`;
-  return entityFilterName(ref);
 }
 
 // Table renderers must return a Cell directly for the accessible collection.
@@ -97,7 +119,7 @@ function numberCell({
         className={danger ? 'template-pulse-analytics-failed' : undefined}
         title={String(value)}
       >
-        {value === 'Unavailable' ? '—' : value}
+        {typeof value === 'number' ? formatCount(value) : value}
       </span>
     </Cell>
   );
@@ -152,29 +174,27 @@ function successCell({ rate }: { rate?: number }) {
   );
 }
 
-export function RollupTable({
+export function SummaryTable({
   rows,
+  offset,
+  total,
   kind,
+  personal,
+  selection,
+  onChange,
   onSelect,
-  userNames,
   isStale = false,
 }: {
   rows: ExecutionRollup[];
+  offset: number;
+  total: number;
   kind: 'template' | 'user';
+  personal?: boolean;
+  selection: TableSettings;
+  onChange: (selection: TableSettings) => void;
   onSelect: (id: string) => void;
-  userNames?: Record<string, string>;
   isStale?: boolean;
 }) {
-  const data = useMemo(
-    () =>
-      kind === 'user'
-        ? rows.map(row => ({
-            ...row,
-            name: userNames?.[row.id] ?? entityName(row.id, kind),
-          }))
-        : rows,
-    [rows, kind, userNames],
-  );
   const columns: ColumnConfig<ExecutionRollup>[] = [
     {
       id: 'name',
@@ -186,7 +206,7 @@ export function RollupTable({
       cell: row =>
         entityCell({
           entityRef: row.id,
-          kind: kind,
+          kind,
           label: row.name,
         }),
     },
@@ -204,29 +224,23 @@ export function RollupTable({
                 className="template-pulse-analytics-run-button"
                 variant="tertiary"
                 size="small"
-                aria-label={`View ${row.total} runs for ${row.name}`}
+                aria-label={`View ${runCount(row.total)} for ${row.name}`}
                 onPress={() => onSelect(row.id)}
                 isDisabled={row.id === 'unknown' || isStale}
               >
-                <span className="template-pulse-analytics-run-total">{row.total}</span>
+                <span className="template-pulse-analytics-run-total">
+                  {formatCount(row.total)}
+                </span>
               </Button>
-              <Tooltip>
-                {row.completed} completed · {row.failed} failed · {row.active}{' '}
-                active · {row.cancelled} cancelled. View runs.
+              <Tooltip style={{ width: 'max-content' }}>
+                {formatCount(row.completed)} completed · {formatCount(row.failed)}{' '}
+                failed · {formatCount(row.active)} active ·{' '}
+                {formatCount(row.cancelled)} cancelled. View runs.
               </Tooltip>
             </TooltipTrigger>
           </div>
         </Cell>
       ),
-    },
-    {
-      id: kind === 'template' ? 'users' : 'templates',
-      label: kind === 'template' ? 'Users' : 'Templates',
-      isSortable: true,
-      width: '1fr',
-      minWidth: 96,
-      cell: row =>
-        numberCell({ value: kind === 'template' ? row.users : row.templates }),
     },
     {
       id: 'failed',
@@ -245,8 +259,18 @@ export function RollupTable({
       cell: row => successCell({ rate: row.successRate }),
     },
     {
+      id: kind === 'template' ? 'users' : 'templates',
+      label: kind === 'template' ? 'Users' : 'Templates',
+      isHidden: personal,
+      isSortable: true,
+      width: '1fr',
+      minWidth: 96,
+      cell: row =>
+        numberCell({ value: kind === 'template' ? row.users : row.templates }),
+    },
+    {
       id: 'averageMs',
-      label: 'Avg successful run time',
+      label: 'Avg time',
       isSortable: true,
       width: '1fr',
       minWidth: 84,
@@ -254,7 +278,7 @@ export function RollupTable({
     },
     {
       id: 'p95Ms',
-      label: 'P95 successful run time',
+      label: 'P95 time',
       isSortable: true,
       width: '1fr',
       minWidth: 84,
@@ -262,13 +286,13 @@ export function RollupTable({
         <Cell className="template-pulse-analytics-number">
           <div
             className="template-pulse-analytics-duration"
-            title={`Timing data from ${row.timedCompleted} successful runs. P95: 95% finished within this time.`}
+            title="Timing includes successful runs only. 95% finished within this time."
           >
             <span title={formatDuration(row.p95Ms)}>
               {row.p95Ms === undefined ? '—' : formatDuration(row.p95Ms)}
             </span>
             <span className="template-pulse-analytics-secondary">
-              {row.timedCompleted} {row.timedCompleted === 1 ? 'run' : 'runs'}
+              {runCount(row.timedCompleted)}
             </span>
           </div>
         </Cell>
@@ -283,22 +307,43 @@ export function RollupTable({
       cell: row => dateCell({ date: row.lastRun }),
     },
   ];
-  const { tableProps } = useTable<ExecutionRollup>({
-    mode: 'complete',
-    data,
-    sortFn: sortRows,
-    initialSort: { column: 'total', direction: 'descending' },
-    paginationOptions: { pageSize: 10, pageSizeOptions: [10, 20, 50] },
-  });
+  const { column, direction, pageSize } = selection;
+  const page = offset / pageSize + 1;
+  const section = usePageStart(offset);
   return (
     <section
+      ref={section}
       className="template-pulse-analytics-table-surface"
       aria-label={kind === 'template' ? 'Template health' : 'User adoption'}
     >
       <Table
         className="template-pulse-analytics-table template-pulse-analytics-rollup-table"
         columnConfig={columns}
-        {...tableProps}
+        data={rows}
+        sort={{
+          descriptor: { column, direction },
+          onSortChange: sort => onChange({
+            ...selection,
+            column: String(sort.column),
+            direction: sort.direction,
+            page: 1,
+          }),
+        }}
+        pagination={{
+          type: 'page',
+          offset,
+          totalCount: total,
+          pageSize,
+          pageSizeOptions: tablePageSizes,
+          showPageSizeOptions: true,
+          hasNextPage: offset + pageSize < total,
+          hasPreviousPage: page > 1,
+          onNextPage: () => onChange({ ...selection, page: page + 1 }),
+          onPreviousPage: () => onChange({ ...selection, page: page - 1 }),
+          onPageSizeChange: size =>
+            onChange({ ...selection, pageSize: size, page: 1 }),
+          getLabel: () => pageLabel(offset, rows.length, total),
+        }}
         isStale={isStale}
         emptyState={
           <Text color="secondary">No runs match these filters.</Text>
@@ -329,6 +374,7 @@ export function RunsTable({
   }) => void;
 }) {
   const taskLink = useRouteRef(taskRouteRef);
+  const section = usePageStart(pagination.offset);
   const data = useMemo(
     () =>
       rows.map(row => ({
@@ -355,19 +401,6 @@ export function RunsTable({
         }),
     },
     {
-      id: 'userRef',
-      label: 'User',
-      isSortable: true,
-      minWidth: 140,
-      width: '1.4fr',
-      cell: row =>
-        entityCell({
-          entityRef: row.userRef,
-          kind: 'user',
-          label: row.userName,
-        }),
-    },
-    {
       id: 'status',
       label: 'Status',
       isSortable: true,
@@ -381,6 +414,19 @@ export function RunsTable({
           </span>
         </Cell>
       ),
+    },
+    {
+      id: 'userRef',
+      label: 'User',
+      isSortable: true,
+      minWidth: 140,
+      width: '1.4fr',
+      cell: row =>
+        entityCell({
+          entityRef: row.userRef,
+          kind: 'user',
+          label: row.userName,
+        }),
     },
     {
       id: 'createdAt',
@@ -411,10 +457,10 @@ export function RunsTable({
                 href={taskLink({ taskId: encodeURIComponent(row.id) })}
                 aria-label={`Open task ${row.id}`}
               >
-                {row.id.slice(0, 8)} ↗
+                {row.id.slice(-8)} ↗
               </Link>
             ) : (
-              <span>{row.id.slice(0, 8)}</span>
+              <span>{row.id.slice(-8)}</span>
             )}
           </div>
         </Cell>
@@ -422,7 +468,7 @@ export function RunsTable({
     },
   ];
   return (
-    <section className="template-pulse-analytics-table-surface" aria-label="Runs">
+    <section ref={section} className="template-pulse-analytics-table-surface" aria-label="Runs">
       {sortBy === 'userRef' && (
         <Text variant="body-small" color="secondary">
           Users are sorted by catalog reference.

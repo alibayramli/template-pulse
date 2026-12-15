@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { CacheService } from '@backstage/backend-plugin-api';
 import { InputError } from '@backstage/errors';
 import type { ExecutionQuery } from '@abayramli/backstage-plugin-template-pulse-common';
-import type { QueryPermissionResponse } from '@backstage/plugin-permission-common';
+import { AuthorizeResult, type QueryPermissionResponse } from '@backstage/plugin-permission-common';
 
 const TTL_MS = 120_000;
 export const MAX_SNAPSHOT_IDS = 50_000;
@@ -32,7 +32,13 @@ export function snapshotBinding(
   limit: number,
 ) {
   return createHash('sha256').update(JSON.stringify({
-    caller, decision, limit,
+    // Permission responses can also carry a different request ID on every page.
+    caller, limit, result: decision.result,
+    ...(decision.result === AuthorizeResult.CONDITIONAL && {
+      pluginId: decision.pluginId,
+      resourceType: decision.resourceType,
+      conditions: decision.conditions,
+    }),
     scope: query.scope, from: query.from, to: query.to,
     templateRef: query.templateRef, userRef: query.userRef, teamRef: query.teamRef,
     teamMembers: query.teamMembers ? [...query.teamMembers].sort() : undefined,

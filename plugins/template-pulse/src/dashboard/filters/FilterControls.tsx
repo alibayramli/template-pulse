@@ -1,16 +1,14 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useReducer, useRef, useState } from 'react';
 import {
-  Button,
   ButtonIcon,
   Select,
-  Text,
   Tooltip,
   TooltipTrigger,
   type SelectSearch,
 } from '@backstage/ui';
-import { parseEntityRef } from '@backstage/catalog-model';
 import type { ExecutionFacetPage } from '@abayramli/backstage-plugin-template-pulse-common';
 import { InfoTooltip } from '../../components/InfoTooltip';
+import { entityName } from '../views/history';
 
 export function ClearIcon() {
   return (
@@ -49,15 +47,6 @@ export function ResetIcon() {
   );
 }
 
-export function entityFilterName(ref: string) {
-  try {
-    const { namespace, name } = parseEntityRef(ref);
-    return namespace === 'default' ? name : `${namespace}/${name}`;
-  } catch {
-    return ref;
-  }
-}
-
 export type EntityFilterOption = {
   id: string;
   label: string;
@@ -68,6 +57,91 @@ export type EntityFilterSearch = (
   query: string,
   signal: AbortSignal,
 ) => Promise<ExecutionFacetPage>;
+
+const SEARCH_DEBOUNCE_MS = 300;
+const retryOption = { id: '__retry__', label: 'Could not load options. Retry' };
+
+function useDropdownSearch(
+  loadOptions: EntityFilterSearch | undefined,
+  term: string,
+  loadOnOpen: boolean,
+  hasMore: boolean,
+) {
+  const [initial, setInitial] = useState<ExecutionFacetPage>();
+  const [response, setResponse] = useState<{ query: string; page: ExecutionFacetPage }>();
+  const [status, setStatus] = useState<'idle' | 'loading' | 'failed'>('idle');
+  const [attempt, retry] = useReducer(n => n + 1, 0);
+
+  // Teams load on first open. Templates and users come with the dashboard.
+  const moreAvailable = initial?.hasMore ?? hasMore;
+  const needsInitial = loadOnOpen && !initial;
+  const query = needsInitial ? '' : term;
+  const shouldLoad = needsInitial || (moreAvailable && query !== '');
+
+  useEffect(() => {
+    setResponse(undefined);
+    if (!loadOptions || !shouldLoad) {
+      setStatus('idle');
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    setStatus('loading');
+    const timer = setTimeout(async () => {
+      try {
+        const page = await loadOptions(query, signal);
+        if (signal.aborted) return;
+        if (query) setResponse({ query, page });
+        else setInitial(page);
+        setStatus('idle');
+      } catch {
+        if (!signal.aborted) setStatus('failed');
+      }
+    }, query ? SEARCH_DEBOUNCE_MS : 0);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [loadOptions, query, shouldLoad, attempt]);
+
+  const results = response?.query === term ? response.page : undefined;
+  return { initial, results, moreAvailable, status, retry };
+}
+
+function toOption({ id, name }: { id: string; name: string }) {
+  return { id, label: name === id ? entityName(id) : name, description: id };
+}
+
+function matchingOptions(
+  options: EntityFilterOption[],
+  selected: EntityFilterOption | undefined,
+  term: string,
+  initial?: ExecutionFacetPage,
+  results?: ExecutionFacetPage,
+) {
+  const words = term.toLowerCase().split(/\s+/);
+  const matches = new Map<string, EntityFilterOption>();
+  const local = [...options, ...(initial?.items ?? []).map(toOption)];
+  for (const option of local) {
+    const { id } = option;
+    if (term && id === 'any') continue;
+    let item = option;
+    if (option.label === id) {
+      item = selected?.id === id ? selected : { ...option, label: entityName(id) };
+    }
+    if (term) {
+      const text = `${item.label} ${item.description ?? ''} ${id}`.toLowerCase();
+      if (!words.every(word => text.includes(word))) continue;
+    }
+    matches.set(id, item);
+  }
+  for (const item of results?.items ?? []) {
+    if (!matches.has(item.id)) matches.set(item.id, toOption(item));
+  }
+  return [...matches.values()];
+}
 
 export function EntityFilterSelect({
   label,
@@ -91,100 +165,29 @@ export function EntityFilterSelect({
   const labelId = useId();
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [retry, setRetry] = useState(0);
   const [selectedOption, setSelectedOption] = useState<EntityFilterOption>();
-  const [remote, setRemote] = useState<{
-    source: EntityFilterSearch;
-    search: string;
-    items: EntityFilterOption[];
-    hasMore: boolean;
-  }>();
-  useEffect(() => setSearch(''), [value, loadOptions]);
-  useEffect(() => {
-    if (!loadOptions || (loadOnOpen ? !open : !search.trim())) {
-      setLoading(false);
-      setFailed(false);
-      return undefined;
-    }
-    const controller = new AbortController();
-    setLoading(true);
-    setFailed(false);
-    const timer = setTimeout(() => {
-      loadOptions(search, controller.signal)
-        .then(page => {
-          if (!controller.signal.aborted)
-            setRemote({
-              source: loadOptions,
-              search,
-              hasMore: page.hasMore,
-              items: page.items.map(({ id, name }) => ({
-                id,
-                label: name,
-                description: id,
-              })),
-            });
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setFailed(true);
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setLoading(false);
-        });
-    }, search.trim() ? 300 : 0);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [loadOptions, loadOnOpen, open, search, retry]);
-  const page =
-    remote && remote.source === loadOptions && remote.search === search
-      ? remote
-      : undefined;
-  const knownOptions = new Map(options.map(item => [item.id, item]));
-  const retainLabel = (item: EntityFilterOption) => {
-    const known = knownOptions.get(item.id);
-    if (known && known.label !== known.id) return known;
-    if (selectedOption?.id === item.id) return selectedOption;
-    if (item.label === item.id)
-      return { ...item, label: entityFilterName(item.id) };
-    return item;
-  };
-  const visibleOptions = loadOptions
-    ? [
-        ...new Map(
-          [
-            ...options.filter(item => item.id === 'any' || item.id === value),
-            ...(page?.items ?? (search.trim() ? [] : options)),
-          ].map(item => [item.id, retainLabel(item)]),
-        ).values(),
-      ]
-    : options;
+  const retrying = useRef(false);
+  const term = search.trim();
+  const { initial, results, moreAvailable, status, retry } = useDropdownSearch(
+    open ? loadOptions : undefined, term, loadOnOpen, hasMore,
+  );
+  const visibleOptions = matchingOptions(options, selectedOption, term, initial, results);
+  if (status === 'failed') visibleOptions.push(retryOption);
   let optionsHint: string | undefined;
-  if (loadOptions && !loading && !failed) {
-    if (page?.hasMore && search.trim()) optionsHint = 'Refine your search';
-    else if (!search.trim() && (hasMore || page?.hasMore))
-      optionsHint = 'Type to find more options';
+  if (status === 'idle') {
+    if (term && results?.hasMore) optionsHint = 'Refine your search';
+    else if (!term && moreAvailable) optionsHint = 'Type to find more options';
   }
   let searchConfig: SelectSearch<EntityFilterOption> | undefined;
-  if (loadOptions) {
+  if (loadOptions || options.length > 10) {
     searchConfig = {
       mode: 'server',
       inputValue: search,
       onInputChange: input => setSearch(input.slice(0, 200)),
       placeholder: `Search ${label.toLowerCase()}s…`,
     };
-  } else if (options.length > 10) {
-    searchConfig = {
-      placeholder: `Search ${label.toLowerCase()}s…`,
-      filter: (item, query) =>
-        `${item.label} ${item.description ?? ''} ${item.id}`
-          .toLowerCase()
-          .includes(query.toLowerCase()),
-    };
   }
-  const select = (
+  return (
     <div
       className="template-pulse-analytics-clearable-select"
       data-active={value !== 'any' || undefined}
@@ -204,18 +207,31 @@ export function EntityFilterSelect({
         size="small"
         selectionMode="single"
         value={value}
-        onOpenChange={loadOnOpen ? setOpen : undefined}
+        isOpen={open}
+        onOpenChange={isOpen => {
+          if (retrying.current) {
+            retrying.current = false;
+            return;
+          }
+          setOpen(isOpen);
+          if (!isOpen) setSearch('');
+        }}
         options={
           optionsHint
             ? [{ title: optionsHint, options: visibleOptions }]
             : visibleOptions
         }
         loading={
-          loadOptions ? { state: loading ? 'filtering' : 'idle' } : undefined
+          loadOptions ? { state: status === 'loading' ? 'filtering' : 'idle' } : undefined
         }
         search={searchConfig}
         onChange={key => {
           const next = String(key ?? 'any');
+          if (next === retryOption.id) {
+            retrying.current = true;
+            retry();
+            return;
+          }
           if (loadOptions)
             setSelectedOption(visibleOptions.find(item => item.id === next));
           onChange(next);
@@ -233,28 +249,6 @@ export function EntityFilterSelect({
           />
           <Tooltip>Clear {label.toLowerCase()} filter</Tooltip>
         </TooltipTrigger>
-      )}
-    </div>
-  );
-  if (!loadOptions) return select;
-  return (
-    <div>
-      {select}
-      {(loading || failed) && (
-        <div role={failed ? 'alert' : 'status'}>
-          <Text variant="body-small" color="secondary">
-            {failed ? 'Options could not be loaded. ' : 'Searching…'}
-          </Text>
-          {failed && (
-            <Button
-              size="small"
-              variant="tertiary"
-              onPress={() => setRetry(attempt => attempt + 1)}
-            >
-              Retry
-            </Button>
-          )}
-        </div>
       )}
     </div>
   );

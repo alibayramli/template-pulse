@@ -1,4 +1,25 @@
+import { parseEntityRef } from '@backstage/catalog-model';
 import type { SortDescriptor } from '@backstage/ui';
+
+export function entityName(ref: string | undefined, kind?: 'template' | 'user') {
+  if (!ref || ref === 'unknown') return kind ? `Unknown ${kind}` : 'Unknown';
+  try {
+    const { namespace, name } = parseEntityRef(ref);
+    return namespace === 'default' ? name : `${namespace}/${name}`;
+  } catch {
+    return ref;
+  }
+}
+
+export const formatCount = new Intl.NumberFormat().format;
+
+export function runCount(count: number) {
+  return `${formatCount(count)} ${count === 1 ? 'run' : 'runs'}`;
+}
+
+export function pageLabel(start: number, length: number, total: number) {
+  return `${formatCount(start + 1)} – ${formatCount(start + length)} of ${formatCount(total)}`;
+}
 
 export function sortRows<T extends { id: string }>(
   rows: T[],

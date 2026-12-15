@@ -1,5 +1,6 @@
 .template-pulse-analytics-table-surface {
   min-width: 0;
+  scroll-margin-top: 12px;
   overflow: hidden;
   border: 1px solid var(--bui-border-1);
   border-radius: 12px;
@@ -45,6 +46,14 @@
 .template-pulse-analytics-table th:first-child,
 .template-pulse-analytics-table td:first-child {
   padding-left: 12px;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--bui-bg-neutral-1);
+}
+
+.template-pulse-analytics-table th:first-child {
+  background: var(--bui-bg-neutral-2);
 }
 
 /* Separate right-aligned metrics from the following left-aligned column. */
@@ -71,7 +80,7 @@
 }
 
 .template-pulse-analytics-rollup-table
-  th:nth-child(n + 2):nth-child(-n + 7)
+  th:not(:first-child):not(:last-child)
   .bui-TableHeadContent,
 .template-pulse-analytics-runs-table th:nth-child(5) .bui-TableHeadContent {
   flex-direction: row-reverse;

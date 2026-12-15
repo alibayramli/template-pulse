@@ -13,10 +13,11 @@ import {
   TooltipTrigger,
 } from '@backstage/ui';
 import { ActivityChart } from './views/ActivityChart';
-import { RollupTable, RunsTable } from './views/AnalyticsViews';
+import { SummaryTable, RunsTable } from './views/AnalyticsViews';
 import { AnalyticsSkeleton, AnalyticsSummary } from './views/AnalyticsSummary';
 import { DashboardFilters } from './filters/DashboardFilters';
 import { HistoryCoverage } from './views/HistoryCoverage';
+import { formatCount, runCount } from './views/history';
 import {
   statusOptions,
   type DashboardSelection,
@@ -25,7 +26,7 @@ import {
 import { EntityFilterSelect, ResetIcon } from './filters/FilterControls';
 import { useExecutionAnalytics } from './hooks/useExecutionAnalytics';
 import { useRunPagination } from './hooks/useRunPagination';
-import { useUserNames } from './hooks/useUserNames';
+import { useDashboardRows } from './hooks/useDashboardRows';
 
 const SEARCH_DEBOUNCE_MS = 600;
 
@@ -78,7 +79,7 @@ function RunFilters({
             onChange({ search: '', status: 'any' });
           }}
         >
-          Reset
+          Clear run filters
         </Button>
         <Tooltip>Clear search and status for this list.</Tooltip>
       </TooltipTrigger>
@@ -104,8 +105,9 @@ export function AnalyticsDashboard({
   const {
     result,
     runQuery,
-    facets,
-    searchFacets,
+    filterOptions,
+    loadTemplates,
+    loadUsers,
     error: analyticsError,
     loading,
     updatingExecutions,
@@ -115,15 +117,14 @@ export function AnalyticsDashboard({
     result,
     loading || analyticsError ? undefined : runQuery,
   );
-  const { userRefs, userNames } = useUserNames(
-    selection.user,
-    facets.users,
-    view === 'users' ? result?.users : undefined,
-    view === 'runs' ? runs.rows : undefined,
+  const { userRefs, userNames, summaryPage } = useDashboardRows(
+    selection,
+    result,
+    filterOptions.users,
+    runs.rows,
     revision,
   );
-  const error = analyticsError ?? (view === 'runs' ? runs.error : undefined);
-  const showRuns = error?.target !== 'executions';
+  const showRuns = analyticsError?.target !== 'executions';
   const hasExecutionFilters = Boolean(search || status !== 'any');
   const metrics = result?.summary;
   const updateMessage = showLoadingIndicator
@@ -131,6 +132,34 @@ export function AnalyticsDashboard({
         updatingExecutions ? 'runs' : 'analytics'
       }… Previous results shown.`
     : 'Previous results shown.';
+  function summaryPanel(kind: 'template' | 'user') {
+    if (!result) return null;
+    const list = kind === 'template' ? 'templates' : 'users';
+    return (
+      <TabPanel id={list}>
+        <Flex direction="column" gap="2" pt="2">
+          {result.rollupsTruncated?.[list] && (
+            <Text variant="body-small" color="secondary" role="status">
+              Showing the {kind === 'template' ? 'most used templates' : 'most active users'}.
+              Search the {kind} filter to find others. Summary totals include all matching runs.
+            </Text>
+          )}
+          <SummaryTable
+            kind={kind}
+            {...summaryPage}
+            personal={scope === 'mine'}
+            isStale={loading && !updatingExecutions}
+            selection={selection.table}
+            onChange={table => onChange({ table }, true)}
+            onSelect={id =>
+              onChange({ [kind]: id, view: 'runs', search: '', status: 'any' })
+            }
+          />
+        </Flex>
+      </TabPanel>
+    );
+  }
+
   return (
     <Flex direction="column" gap="3">
       <DashboardFilters
@@ -138,27 +167,26 @@ export function AnalyticsDashboard({
         selection={selection}
         onChange={onChange}
         canSearchHistory={canSearchHistory}
-        facets={facets}
-        searchFacets={searchFacets}
+        filterOptions={filterOptions}
+        loadTemplates={loadTemplates}
+        loadUsers={loadUsers}
         userRefs={userRefs}
         userNames={userNames}
       />
-      {error && (
+      {analyticsError && (
         <Flex direction="column" gap="2">
           <Alert
             status="danger"
-            title={error.title}
-            description={error.description}
+            title={analyticsError.title}
+            description={analyticsError.description}
           />
-          {error.retryable && (
+          {analyticsError.retryable && (
             <Button
               variant="secondary"
               isDisabled={loading || runs.loading}
-              onPress={error.target === 'pagination' ? runs.retry : onRetry}
+              onPress={onRetry}
             >
-              {error.target === 'pagination'
-                ? 'Retry loading runs'
-                : 'Reload this view'}
+              Reload this view
             </Button>
           )}
         </Flex>
@@ -177,8 +205,16 @@ export function AnalyticsDashboard({
           </Text>
         </div>
       )}
-      {loading && !result && <AnalyticsSkeleton />}
-      {result && metrics && (
+      {loading && !result && <AnalyticsSkeleton personal={scope === 'mine'} />}
+      {result && <HistoryCoverage window={result.window} />}
+      {metrics?.total === 0 && !loading && (
+        <Alert
+          status="info"
+          title="No runs match this selection"
+          description="Choose a wider date range or reset filters."
+        />
+      )}
+      {result && metrics && metrics.total > 0 && (
         <Flex
           className="template-pulse-analytics-results"
           direction="column"
@@ -188,15 +224,7 @@ export function AnalyticsDashboard({
             (showLoadingIndicator && !updatingExecutions) || undefined
           }
         >
-          <HistoryCoverage window={result.window} />
-          <AnalyticsSummary metrics={metrics} />
-          {metrics.total === 0 && (
-            <Alert
-              status="info"
-              title="No runs match this selection"
-              description="Choose a wider date range or reset filters."
-            />
-          )}
+          <AnalyticsSummary metrics={metrics} personal={scope === 'mine'} />
           <Tabs
             selectedKey={view}
             onSelectionChange={key =>
@@ -208,53 +236,8 @@ export function AnalyticsDashboard({
               {scope === 'all' && <Tab id="users">User adoption</Tab>}
               <Tab id="runs">Runs</Tab>
             </TabList>
-            <TabPanel id="templates">
-              <Flex direction="column" gap="2" pt="2">
-                {result.rollupsTruncated?.templates && (
-                  <Text variant="body-small" color="secondary" role="status">
-                    Showing the most used templates. Search the template filter to find others. Summary totals include all matching runs.
-                  </Text>
-                )}
-                <RollupTable
-                  rows={result.templates}
-                  isStale={loading && !updatingExecutions}
-                  kind="template"
-                  onSelect={id =>
-                    onChange({
-                      template: id,
-                      view: 'runs',
-                      search: '',
-                      status: 'any',
-                    })
-                  }
-                />
-              </Flex>
-            </TabPanel>
-            {scope === 'all' && (
-              <TabPanel id="users">
-                <Flex direction="column" gap="2" pt="2">
-                  {result.rollupsTruncated?.users && (
-                    <Text variant="body-small" color="secondary" role="status">
-                      Showing the most active users. Search the user filter to find others. Summary totals include all matching runs.
-                    </Text>
-                  )}
-                  <RollupTable
-                    rows={result.users}
-                    isStale={loading && !updatingExecutions}
-                    kind="user"
-                    userNames={userNames}
-                    onSelect={id =>
-                      onChange({
-                        user: id,
-                        view: 'runs',
-                        search: '',
-                        status: 'any',
-                      })
-                    }
-                  />
-                </Flex>
-              </TabPanel>
-            )}
+            {summaryPanel('template')}
+            {scope === 'all' && summaryPanel('user')}
             <TabPanel id="runs">
               <Flex direction="column" gap="2" pt="2">
                 <section
@@ -278,13 +261,15 @@ export function AnalyticsDashboard({
                     }
                   >
                     {showRuns &&
+                      result.page.total > 0 &&
                       (hasExecutionFilters ? (
                         <>
-                          <strong>{result.page.total}</strong> matching runs
-                          <span> · {metrics.total} total</span>
+                          <strong>{formatCount(result.page.total)}</strong> matching{' '}
+                          {result.page.total === 1 ? 'run' : 'runs'}
+                          <span> · {formatCount(metrics.total)} total</span>
                         </>
                       ) : (
-                        <>{result.page.total} runs</>
+                        runCount(result.page.total)
                       ))}
                     {runs.loading && <span> · Loading runs…</span>}
                     {showLoadingIndicator && updatingExecutions && (
@@ -298,17 +283,16 @@ export function AnalyticsDashboard({
                     )}
                   </Text>
                 </section>
-                {metrics.total > 0 &&
-                  result.page.total === 0 &&
+                {result.page.total === 0 &&
                   !loading &&
                   showRuns && (
                     <Alert
                       status="info"
                       title="No runs match these filters"
-                      description="Choose a wider date range or reset filters."
+                      description="Try another search or clear the run filters."
                     />
                   )}
-                {showRuns && (
+                {showRuns && result.page.total > 0 && (
                   <>
                     <RunsTable
                       rows={runs.rows}
@@ -319,6 +303,23 @@ export function AnalyticsDashboard({
                       sortDirection={sortDirection}
                       onSortChange={onChange}
                     />
+                    {runs.error && (
+                      <Flex direction="column" gap="2">
+                        <Alert
+                          status="danger"
+                          title={runs.error.title}
+                          description={runs.error.description}
+                        />
+                        {runs.error.retryable && (
+                          <Button
+                            variant="secondary"
+                            onPress={runs.error.target === 'pagination' ? runs.retry : onRetry}
+                          >
+                            {runs.error.target === 'pagination' ? 'Retry loading runs' : 'Reload this view'}
+                          </Button>
+                        )}
+                      </Flex>
+                    )}
                     {runs.continuationUnavailable && (
                       <Text variant="body-small" color="secondary" role="status">
                         Narrow the run filters to load more results.

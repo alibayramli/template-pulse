@@ -8,7 +8,6 @@ import { executionsApiRef } from '../../api/ExecutionsApi';
 import type { DashboardSelection } from '../dashboardState';
 import { getLoadError, type LoadError } from '../../api/loadError';
 
-const FILTER_DEBOUNCE_MS = 300;
 const LOADING_INDICATOR_DELAY_MS = 200;
 
 export function useExecutionAnalytics(
@@ -33,16 +32,12 @@ export function useExecutionAnalytics(
     query: ExecutionQuery;
     revision: number;
   }>();
-  const previousRequest = useRef<{
-    query: ExecutionQuery;
-    revision: number;
-  }>();
   const [resultState, setResult] = useState<{
     data: ExecutionAnalytics;
     query: ExecutionQuery;
   }>();
   const result = resultState?.data;
-  const [facets, setFacets] = useState<ExecutionAnalytics['facets']>({
+  const [filterOptions, setFilterOptions] = useState<ExecutionAnalytics['facets']>({
     templates: [],
     users: [],
   });
@@ -78,19 +73,12 @@ export function useExecutionAnalytics(
 
   useEffect(() => {
     const controller = new AbortController();
-    const previous = previousRequest.current;
-    const filtersChanged =
-      previous && previous.revision === revision && previous.query !== query;
-    const debounceMs =
-      previous?.query.query !== query.query ? 0 : FILTER_DEBOUNCE_MS;
-    const executionsOnly = Boolean(
-      filtersChanged &&
-        resultQuery.current?.api === api &&
-        resultQuery.current.query === analyticsQuery &&
-        resultQuery.current.revision === revision,
-    );
+    const loaded = resultQuery.current;
+    const executionsOnly =
+      loaded?.api === api &&
+      loaded.query === analyticsQuery &&
+      loaded.revision === revision;
     setUpdatingExecutions(executionsOnly);
-    previousRequest.current = { query, revision };
     setError(undefined);
     setLoading(true);
     setShowLoadingIndicator(false);
@@ -108,60 +96,50 @@ export function useExecutionAnalytics(
       if (signal.aborted) return;
       resultQuery.current = { api, query: analyticsQuery, revision };
       setResult({ data, query });
-      setFacets(data.facets);
+      setFilterOptions(data.facets);
     }
 
-    let indicatorTimer: ReturnType<typeof setTimeout> | undefined;
-    const timer = setTimeout(
-      () => {
-        // Start feedback only once input settles and the backend is still busy.
-        indicatorTimer = setTimeout(
-          () => setShowLoadingIndicator(true),
-          LOADING_INDICATOR_DELAY_MS,
-        );
-        load()
-          .catch(cause => {
-            if (!signal.aborted) {
-              // Cohort numbers remain valid when only the detail filters failed.
-              if (!executionsOnly) {
-                resultQuery.current = undefined;
-                setResult(undefined);
-              }
-              setError(
-                getLoadError(cause, executionsOnly ? 'executions' : 'analytics'),
-              );
-            }
-          })
-          .finally(() => {
-            clearTimeout(indicatorTimer);
-            if (!signal.aborted) {
-              setLoading(false);
-              setShowLoadingIndicator(false);
-            }
-          });
-      },
-      filtersChanged ? debounceMs : 0,
+    const indicatorTimer = setTimeout(
+      () => setShowLoadingIndicator(true),
+      LOADING_INDICATOR_DELAY_MS,
     );
+    load()
+      .catch(cause => {
+        if (signal.aborted) return;
+        // Keep the summary when only the run list failed to update.
+        if (!executionsOnly) {
+          resultQuery.current = undefined;
+          setResult(undefined);
+        }
+        setError(getLoadError(cause, executionsOnly ? 'executions' : 'analytics'));
+      })
+      .finally(() => {
+        clearTimeout(indicatorTimer);
+        if (!signal.aborted) {
+          setLoading(false);
+          setShowLoadingIndicator(false);
+        }
+      });
     return () => {
-      clearTimeout(timer);
       clearTimeout(indicatorTimer);
       controller.abort();
     };
   }, [api, analyticsQuery, query, revision]);
 
-  const searchFacets = useMemo(
-    () =>
-      result?.window.historySource === 'database'
-        ? api.getFacets?.bind(api, analyticsQuery)
-        : undefined,
-    [api, analyticsQuery, result?.window.historySource],
-  );
+  const { loadTemplates, loadUsers } = useMemo(() => {
+    if (result?.window.historySource !== 'database') return {};
+    return {
+      loadTemplates: api.getFacets?.bind(api, analyticsQuery, 'template'),
+      loadUsers: api.getFacets?.bind(api, analyticsQuery, 'user'),
+    };
+  }, [api, analyticsQuery, result?.window.historySource]);
 
   return {
     result,
     runQuery: resultState?.query,
-    facets,
-    searchFacets,
+    filterOptions,
+    loadTemplates,
+    loadUsers,
     error,
     loading,
     updatingExecutions,

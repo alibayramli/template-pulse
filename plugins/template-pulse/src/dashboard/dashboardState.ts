@@ -21,6 +21,15 @@ export function statusLabel(status: string) {
   return executionStatusLabel(status);
 }
 
+export type TableSettings = {
+  column: string;
+  direction: ExecutionSortDirection;
+  page: number;
+  pageSize: number;
+};
+
+export const tablePageSizes = [10, 20, 50];
+
 export type DashboardSelection = {
   scope: ExecutionScope;
   range: { start: CalendarDate; end: CalendarDate };
@@ -33,6 +42,7 @@ export type DashboardSelection = {
   search: string;
   sortBy: ExecutionSortField;
   sortDirection: ExecutionSortDirection;
+  table: TableSettings;
   view: 'templates' | 'users' | 'runs';
 };
 
@@ -90,6 +100,14 @@ export function readSelection(
   const view = params.get('view');
   const status = params.get('status');
   const sortBy = params.get('sortBy');
+  const column = params.get('tableSort');
+  const pageSize = Number(params.get('pageSize'));
+  const page = Number(params.get('page'));
+  const tableFields = [
+    'name', 'total', 'failed', 'successRate', 'averageMs', 'p95Ms', 'lastRun',
+  ];
+  if (scope === 'all')
+    tableFields.push(view === 'users' ? 'templates' : 'users');
   return {
     scope,
     range,
@@ -108,6 +126,13 @@ export function readSelection(
       : 'createdAt',
     sortDirection:
       params.get('sortDirection') === 'ascending' ? 'ascending' : 'descending',
+    table: {
+      column: column && tableFields.includes(column) ? column : 'total',
+      direction:
+        params.get('tableDirection') === 'ascending' ? 'ascending' : 'descending',
+      page: Number.isSafeInteger(page) && page > 0 ? page : 1,
+      pageSize: tablePageSizes.includes(pageSize) ? pageSize : 10,
+    },
     view:
       view === 'runs' || (view === 'users' && scope === 'all')
         ? view
@@ -133,6 +158,10 @@ export function writeSelection(
     'view',
     'sortBy',
     'sortDirection',
+    'tableSort',
+    'tableDirection',
+    'page',
+    'pageSize',
   ])
     next.delete(key);
   next.set('scope', selection.scope);
@@ -149,6 +178,13 @@ export function writeSelection(
   if (selection.sortBy !== 'createdAt') next.set('sortBy', selection.sortBy);
   if (selection.sortDirection !== 'descending')
     next.set('sortDirection', selection.sortDirection);
+  if (selection.view !== 'runs') {
+    const { column, direction, page, pageSize } = selection.table;
+    if (column !== 'total') next.set('tableSort', column);
+    if (direction !== 'descending') next.set('tableDirection', direction);
+    if (page > 1) next.set('page', String(page));
+    if (pageSize !== 10) next.set('pageSize', String(pageSize));
+  }
   if (
     selection.view !== 'templates' &&
     (selection.view !== 'users' || selection.scope === 'all')

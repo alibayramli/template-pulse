@@ -89,20 +89,20 @@ export function aggregateExecutions(
     for (const row of rows) {
       const key =
         by === 'template' ? row.templateRef : row.userRef ?? 'unknown';
-      const cohort = groups.get(key) ?? [];
-      cohort.push(row);
-      groups.set(key, cohort);
+      const groupRuns = groups.get(key) ?? [];
+      groupRuns.push(row);
+      groups.set(key, groupRuns);
     }
     return [...groups.entries()]
-      .map(([id, cohort]) => {
+      .map(([id, groupRuns]) => {
         return {
           id,
-          name: executionRollupName(by, id, cohort[0].templateName),
-          lastRun: cohort.reduce(
+          name: executionRollupName(by, id, groupRuns[0].templateName),
+          lastRun: groupRuns.reduce(
             (last, row) => (row.createdAt > last ? row.createdAt : last),
             '',
           ),
-          ...summarize(cohort),
+          ...summarize(groupRuns),
         };
       })
       .sort(compareExecutionRollups);

@@ -30,6 +30,11 @@ export function TemplatePulsePage() {
   const [error, setError] = useState<LoadError>();
   const [revision, setRevision] = useState(0);
   const [shareMessage, setShareMessage] = useState('');
+  useEffect(() => {
+    if (!shareMessage) return undefined;
+    const timer = setTimeout(() => setShareMessage(''), 3000);
+    return () => clearTimeout(timer);
+  }, [shareMessage]);
   const selection = useMemo(
     () => readSelection(params, access),
     [params, access],
@@ -37,11 +42,19 @@ export function TemplatePulsePage() {
   const onChange: ChangeSelection = (changes, replace = false) => {
     setShareMessage('');
     setParams(
-      current =>
-        writeSelection(current, {
-          ...readSelection(current, access),
+      current => {
+        const previous = readSelection(current, access);
+        const table = { ...previous.table, page: 1 };
+        if (changes.view || changes.scope) {
+          table.column = 'total';
+          table.direction = 'descending';
+        }
+        return writeSelection(current, {
+          ...previous,
+          table,
           ...changes,
-        }),
+        });
+      },
       { replace },
     );
   };
@@ -119,7 +132,12 @@ export function TemplatePulsePage() {
               </ToggleButton>
             )}
           </ToggleButtonGroup>
-          <Flex gap="2">
+          <Flex gap="2" className="template-pulse-analytics-actions">
+            {shareMessage && (
+              <Text role="status" variant="body-small">
+                {shareMessage}
+              </Text>
+            )}
             {allowed && (
               <TooltipTrigger delay={200}>
                 <ButtonIcon
@@ -179,11 +197,6 @@ export function TemplatePulsePage() {
             </TooltipTrigger>
           </Flex>
         </Flex>
-        {shareMessage && (
-          <Text role="status" variant="body-small" color="secondary">
-            {shareMessage}
-          </Text>
-        )}
         {error && (
           <Alert
             status="danger"
