@@ -6,6 +6,46 @@ import type {
   ExecutionRollup,
 } from '@abayramli/backstage-plugin-template-pulse-common';
 
+export function executionSuccessRate(completed: number, failed: number) {
+  const finished = completed + failed;
+  return finished ? (100 * completed) / finished : undefined;
+}
+
+type DailyCounts = Pick<DailyActivity, 'total' | 'completed' | 'failed'>;
+
+export function buildDailyActivity(
+  range: Pick<ExecutionQuery, 'from' | 'to'>,
+  counts: ReadonlyMap<string, DailyCounts>,
+): DailyActivity[] {
+  const activity: DailyActivity[] = [];
+  const end = Date.parse(range.to);
+  for (let day = Date.parse(range.from); day < end; day += 86_400_000) {
+    const date = new Date(day).toISOString().slice(0, 10);
+    const { total, completed, failed } = counts.get(date) ?? {
+      total: 0, completed: 0, failed: 0,
+    };
+    activity.push({ date, total, completed, failed, other: total - completed - failed });
+  }
+  return activity;
+}
+
+export function compareExecutionRollups(a: ExecutionRollup, b: ExecutionRollup) {
+  return b.total - a.total || a.name.localeCompare(b.name);
+}
+
+export function executionRollupName(
+  by: 'template' | 'user',
+  id: string,
+  templateName: string,
+) {
+  if (by === 'template') return templateName;
+  return id === 'unknown' ? 'Unknown user' : id;
+}
+
+export function executionSearchTerms(search?: string) {
+  return search?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+}
+
 function summarize(rows: Execution[]): ExecutionMetrics {
   const completed = rows.filter(row => row.status === 'completed');
   const failed = rows.filter(row => row.status === 'failed').length;
@@ -26,10 +66,7 @@ function summarize(rows: Execution[]): ExecutionMetrics {
     templates: new Set(
       rows.map(row => row.templateRef).filter(ref => ref !== 'unknown'),
     ).size,
-    successRate:
-      completed.length + failed > 0
-        ? (100 * completed.length) / (completed.length + failed)
-        : undefined,
+    successRate: executionSuccessRate(completed.length, failed),
     averageMs: durations.length
       ? durations.reduce((sum, value) => sum + value, 0) / durations.length
       : undefined,
@@ -58,10 +95,9 @@ export function aggregateExecutions(
     }
     return [...groups.entries()]
       .map(([id, cohort]) => {
-        const userName = id === 'unknown' ? 'Unknown user' : id;
         return {
           id,
-          name: by === 'template' ? cohort[0].templateName : userName,
+          name: executionRollupName(by, id, cohort[0].templateName),
           lastRun: cohort.reduce(
             (last, row) => (row.createdAt > last ? row.createdAt : last),
             '',
@@ -69,35 +105,30 @@ export function aggregateExecutions(
           ...summarize(cohort),
         };
       })
-      .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+      .sort(compareExecutionRollups);
   }
 
-  const activity = new Map<string, DailyActivity>();
-  const end = Date.parse(query.to);
-  for (let day = Date.parse(query.from); day < end; day += 86_400_000) {
-    const date = new Date(day).toISOString().slice(0, 10);
-    activity.set(date, { date, completed: 0, failed: 0, other: 0, total: 0 });
-  }
+  const counts = new Map<string, DailyCounts>();
   for (const row of rows) {
-    const day = activity.get(row.createdAt.slice(0, 10));
-    if (!day) continue;
+    const date = row.createdAt.slice(0, 10);
+    const day = counts.get(date) ?? { total: 0, completed: 0, failed: 0 };
     day.total += 1;
     if (row.status === 'completed') day.completed += 1;
     else if (row.status === 'failed') day.failed += 1;
-    else day.other += 1;
+    counts.set(date, day);
   }
   return {
     ...paginateExecutions(filterExecutions(rows, query), query, limit),
     summary: summarize(rows),
     templates: group('template'),
     users: group('user'),
-    activity: [...activity.values()],
+    activity: buildDailyActivity(query, counts),
   };
 }
 
 /** Match run-list filters against public execution metadata. @public */
 export function filterExecutions(rows: Execution[], query: ExecutionQuery) {
-  const terms = query.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+  const terms = executionSearchTerms(query.query);
   return rows.filter(
     row =>
       (!query.status || row.status === query.status) &&

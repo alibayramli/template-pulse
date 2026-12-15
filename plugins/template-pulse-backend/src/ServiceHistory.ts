@@ -72,37 +72,30 @@ function taskMetadata(task: Task): Execution {
   };
 }
 
-async function projectTask(
+async function readTiming(
   task: Task,
-  execution: Execution,
+  key: string,
   credentials: BackstageCredentials,
-  callerRef: string,
   { scaffolder, cache, logger }: ServiceHistoryOptions,
   signal: AbortSignal,
-  timingBudget: { remainingBytes: number },
-): Promise<Execution> {
+  timingBudget: { remainingRequests: number; remainingBytes: number },
+): Promise<number | undefined> {
   signal.throwIfAborted();
-
-  if (!['completed', 'failed', 'cancelled'].includes(task.status))
-    return execution;
-
-  // Cache only the timing projection, scoped to the caller. Access is evaluated
-  // on each request and task listing still uses the caller's credentials.
-  const key = JSON.stringify([
-    callerRef,
-    task.id,
-    task.status,
-    task.lastHeartbeatAt,
-  ]);
   try {
-    const cached = await withAbort(cache.get<{ durationMs: number }>(key), signal);
-    if (cached) return { ...execution, durationMs: cached.durationMs };
+    const cached = await withAbort(
+      cache.get<{ durationMs: number | null }>(key),
+      signal,
+    );
+    if (cached) return cached.durationMs ?? undefined;
   } catch {
     signal.throwIfAborted();
     logger.debug(`Execution timing cache read failed for task ${task.id}`);
   }
-  if (timingBudget.remainingBytes <= 0) return execution;
+  if (timingBudget.remainingRequests <= 0 || timingBudget.remainingBytes <= 0)
+    return undefined;
+  timingBudget.remainingRequests--;
 
+  let durationMs: number | null = null;
   try {
     const events = await withAbort(
       scaffolder.getLogs(
@@ -119,27 +112,33 @@ async function projectTask(
       ),
       signal,
     );
-    const end = events
-      .filter(event => ['completion', 'cancelled'].includes(event.type))
-      .filter(event => !event.body.status || event.body.status === task.status)
-      .map(event => Date.parse(event.createdAt))
-      .filter(Number.isFinite)
-      .sort((a, b) => b - a)[0];
-    const durationMs = end - Date.parse(task.createdAt);
-    if (Number.isFinite(durationMs) && durationMs >= 0) {
-      execution.durationMs = durationMs;
-      await withAbort(cache.set(key, { durationMs }, { ttl: 60_000 }), signal);
+    const start = Date.parse(task.createdAt);
+    for (const event of events) {
+      if (event.type !== 'completion' && event.type !== 'cancelled') continue;
+      if (event.body.status && event.body.status !== task.status) continue;
+      const elapsed = Date.parse(event.createdAt) - start;
+      if (elapsed >= 0) durationMs = Math.max(durationMs ?? 0, elapsed);
     }
   } catch {
     signal.throwIfAborted();
-    // Retained task metadata can outlive its events. Never infer a finish time
-    // from a heartbeat, or send raw event messages to the dashboard.
     logger.debug(`Execution timing unavailable for task ${task.id}`);
+    return undefined;
   }
-  return execution;
+
+  // A completion event may arrive after the task changes status.
+  const ttl = durationMs === null ? 60_000 : 3_600_000;
+  try {
+    await withAbort(cache.set(key, { durationMs }, { ttl }), signal);
+  } catch {
+    signal.throwIfAborted();
+    logger.debug(`Execution timing cache write failed for task ${task.id}`);
+  }
+  return durationMs ?? undefined;
 }
 
 export class ServiceHistory implements ExecutionHistory {
+  private readonly pendingTimings = new Map<string, Promise<number | undefined>>();
+
   constructor(private readonly options: ServiceHistoryOptions) {}
 
   async search(
@@ -150,7 +149,14 @@ export class ServiceHistory implements ExecutionHistory {
   ): Promise<ExecutionAnalytics> {
     const { cohort, metadata, sourceTotal, more, addTimings } =
       await this.readTasks(query, credentials, maxTasks, signal);
-    const rows = await addTimings(cohort);
+    // Resolve summary timings before detail-only runs can spend the budget.
+    const completed = cohort.filter(row => row.status === 'completed');
+    const others = cohort.filter(row => row.status !== 'completed');
+    const timedCompleted = await addTimings(completed);
+    const visible = query.status || query.query
+      ? new Set(filterExecutions(others, query))
+      : undefined;
+    const rows = timedCompleted.concat(await addTimings(others, visible));
     rows.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
     const result: ExecutionAnalytics = {
       scope: query.scope,
@@ -275,13 +281,40 @@ export class ServiceHistory implements ExecutionHistory {
         (!query.userRef || row.userRef === query.userRef)
       );
     });
-    const timingBudget = { remainingBytes: 16 * 1024 * 1024 };
-    const addTimings = (rows: Execution[]) =>
+    // Scaffolder exposes events per task. Only cache misses that start a request count.
+    const timingBudget = { remainingRequests: 20, remainingBytes: 16 * 1024 * 1024 };
+    const timingFor = async (task: Task): Promise<number | undefined> => {
+      // Share only the duration after each caller's task listing has been authorized.
+      const key = JSON.stringify([
+        callerRef, task.id, task.createdAt, task.status, task.lastHeartbeatAt,
+      ]);
+      const pending = this.pendingTimings.get(key);
+      if (pending) {
+        try {
+          return await withAbort(pending, signal);
+        } catch {
+          // The request that started the lookup may have disconnected.
+          signal.throwIfAborted();
+          return timingFor(task);
+        }
+      }
+      const lookup = readTiming(task, key, credentials, this.options, signal, timingBudget);
+      this.pendingTimings.set(key, lookup);
+      try {
+        return await lookup;
+      } finally {
+        this.pendingTimings.delete(key);
+      }
+    };
+    const addTimings = (rows: Execution[], visible?: Set<Execution>) =>
       mapLimited(
         rows,
-        row => projectTask(
-          tasks.get(row.id)!, row, credentials, callerRef, this.options, signal, timingBudget,
-        ),
+        async row => {
+          if (!['completed', 'failed', 'cancelled'].includes(row.status)) return row;
+          if (visible && !visible.has(row)) return row;
+          const durationMs = await timingFor(tasks.get(row.id)!);
+          return durationMs === undefined ? row : { ...row, durationMs };
+        },
         signal,
       );
     return { cohort, metadata, sourceTotal, more, addTimings };

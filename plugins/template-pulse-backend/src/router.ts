@@ -11,9 +11,9 @@ import {
   executionsReadPermission,
 } from '@abayramli/backstage-plugin-template-pulse-common';
 import {
-  authorizeExecutionQuery,
-  parseExecutionFacetQuery,
-  parseExecutionQuery,
+  authorizeHistoryRequest,
+  historyRoutes,
+  withHistoryDeadline,
   type ExecutionHistory,
 } from '@abayramli/backstage-plugin-template-pulse-node';
 import { withAbort } from './withAbort';
@@ -48,31 +48,13 @@ export function createRouter({ httpAuth, permissions, maxTasks, history, fallbac
       );
     }
     activeAnalyticsRequests++;
-    const controller = new AbortController();
-    const { signal } = controller;
-    const timeout = setTimeout(() => {
-      controller.abort(
-        new ServiceUnavailableError(
-          'Template Pulse analytics timed out. Narrow the filters and try again.',
-        ),
-      );
-    }, 30_000);
-    timeout.unref();
-    const abort = () => {
-      if (!res.writableEnded)
-        controller.abort(
-          new ServiceUnavailableError('Analytics request cancelled'),
-        );
-    };
-    req.once('aborted', abort);
-    res.once('close', abort);
     try {
-      return await withAbort(operation(signal), signal);
+      return await withHistoryDeadline(
+        req, res, 30_000,
+        'Template Pulse analytics timed out. Narrow the filters and try again.',
+        signal => withAbort(operation(signal), signal),
+      );
     } finally {
-      clearTimeout(timeout);
-      req.removeListener('aborted', abort);
-      res.removeListener('close', abort);
-      controller.abort();
       activeAnalyticsRequests--;
     }
   }
@@ -95,61 +77,39 @@ export function createRouter({ httpAuth, permissions, maxTasks, history, fallbac
     res.json({ canSearchHistory, canReadOwn, canReadAll });
   });
 
-  router.get('/facets', async (req, res) => {
-    const { query, facet, search } = parseExecutionFacetQuery(req.query);
-    const credentials = await httpAuth.credentials(req, { allow: ['user'] });
-    await authorizeExecutionQuery({ query, credentials, permissions });
-    const result = await runAnalytics(req, res, async signal => {
-      const source = await resolveHistory();
-      if (!source.searchFacets)
-        throw new InputError('Filter search requires the database history source.');
-      return source.searchFacets(query, credentials, facet, search, signal);
-    });
-    res.setHeader('Cache-Control', 'no-store');
-    res.json(result);
-  });
+  for (const [path, method] of historyRoutes) {
+    router.get(path, async (req, res) => {
+      const request = await authorizeHistoryRequest(req, method, { httpAuth, permissions });
+      const { query, credentials } = request;
+      if (method === 'searchPage' && !query.cursor)
+        throw new InputError('A history cursor is required.');
+      if (method === 'searchExecutions' && (query.cursor || query.offset))
+        throw new InputError('Run search starts on the first page.');
 
-  router.get('/analytics/page', async (req, res) => {
-    const query = parseExecutionQuery(req.query);
-    const credentials = await httpAuth.credentials(req, { allow: ['user'] });
-    await authorizeExecutionQuery({ query, credentials, permissions });
-    if (!query.cursor) throw new InputError('A history cursor is required.');
-    const page = await runAnalytics(req, res, async signal => {
-      const source = await resolveHistory();
-      if (!source.searchPage)
-        throw new InputError('Pagination requires the database history source.');
-      return source.searchPage(query, credentials, maxTasks, signal);
+      const result = await runAnalytics(req, res, async signal => {
+        const source = await resolveHistory();
+        switch (request.method) {
+          case 'searchFacets':
+            if (!source.searchFacets)
+              throw new InputError('Filter search requires the database history source.');
+            return source.searchFacets(query, credentials, request.facet, request.search, signal);
+          case 'searchPage':
+            if (!source.searchPage)
+              throw new InputError('Pagination requires the database history source.');
+            return source.searchPage(query, credentials, maxTasks, signal);
+          case 'searchExecutions': {
+            const search = source.searchExecutions ?? source.search;
+            const { items, page } = await search.call(source, query, credentials, maxTasks, signal);
+            return { items, page };
+          }
+          default:
+            return source.search(query, credentials, maxTasks, signal);
+        }
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(result);
     });
-    res.setHeader('Cache-Control', 'no-store');
-    res.json(page);
-  });
-
-  router.get('/executions', async (req, res) => {
-    const query = parseExecutionQuery(req.query);
-    const credentials = await httpAuth.credentials(req, { allow: ['user'] });
-    await authorizeExecutionQuery({ query, credentials, permissions });
-    if (query.cursor || query.offset)
-      throw new InputError('Run search starts on the first page.');
-    const { items, page } = await runAnalytics(req, res, async signal => {
-      const source = await resolveHistory();
-      const search = source.searchExecutions ?? source.search;
-      return search.call(source, query, credentials, maxTasks, signal);
-    });
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ items, page });
-  });
-
-  router.get('/analytics', async (req, res) => {
-    const query = parseExecutionQuery(req.query);
-    const credentials = await httpAuth.credentials(req, { allow: ['user'] });
-    await authorizeExecutionQuery({ query, credentials, permissions });
-    const analytics = await runAnalytics(req, res, async signal => {
-      const source = await resolveHistory();
-      return source.search(query, credentials, maxTasks, signal);
-    });
-    res.setHeader('Cache-Control', 'no-store');
-    res.json(analytics);
-  });
+  }
 
   return router;
 }

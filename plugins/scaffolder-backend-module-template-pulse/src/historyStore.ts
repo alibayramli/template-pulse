@@ -3,8 +3,6 @@ import type { CacheService } from '@backstage/backend-plugin-api';
 import { InputError, NotAllowedError, ServiceUnavailableError } from '@backstage/errors';
 import {
   AuthorizeResult,
-  type PermissionCondition,
-  type PermissionCriteria,
   type QueryPermissionResponse,
 } from '@backstage/plugin-permission-common';
 import type {
@@ -12,54 +10,20 @@ import type {
   ExecutionAnalytics,
   ExecutionFacet,
   ExecutionFacetPage,
-  ExecutionQuery,
 } from '@abayramli/backstage-plugin-template-pulse-common';
 import {
   executionProjection,
+  FACET_LIMIT,
+  facetChoices,
   filterExecutionDetails,
   isoDate,
   orderExecutionDetails,
   readDailyActivity,
   readSummaryAndRollups,
 } from './historySql';
+import { executionSources, type HistoryQuery } from './historySources';
 import { HistoryWorkload, type RunHistoryQuery } from './historyWorkload';
 import { HistorySnapshots, MAX_SNAPSHOT_IDS, snapshotBinding } from './historySnapshots';
-
-type HistoryQuery = ExecutionQuery & { teamMembers?: string[] };
-
-function applyConditions(
-  query: Knex.QueryBuilder,
-  criteria: PermissionCriteria<PermissionCondition>,
-) {
-  if ('allOf' in criteria) {
-    if (!criteria.allOf.length) query.whereRaw('1 = 1');
-    for (const condition of criteria.allOf)
-      query.andWhere(builder => applyConditions(builder, condition));
-  } else if ('anyOf' in criteria) {
-    if (!criteria.anyOf.length) query.whereRaw('1 = 0');
-    else
-      query.andWhere(builder => {
-        for (const condition of criteria.anyOf)
-          builder.orWhere(branch => applyConditions(branch, condition));
-      });
-  } else if ('not' in criteria) {
-    query.whereNot(builder => applyConditions(builder, criteria.not));
-  } else {
-    const owners = criteria.params?.createdBy;
-    if (
-      criteria.resourceType !== 'scaffolder-task' ||
-      criteria.rule !== 'IS_TASK_OWNER' ||
-      !Array.isArray(owners) ||
-      !owners.every(owner => typeof owner === 'string')
-    ) {
-      // Never drop a policy condition that this database adapter cannot enforce.
-      throw new NotAllowedError(
-        'Database history does not support this task permission condition. Use the service history source for custom task rules.',
-      );
-    }
-    query.whereIn('t.created_by', owners);
-  }
-}
 
 /** Read-only adapter for the standard Scaffolder SQL task store. */
 export class DatabaseHistoryStore {
@@ -171,8 +135,8 @@ export class DatabaseHistoryStore {
     const postgres = this.isPostgres(db);
     const { items, page, snapshotIds } = await this.workload.run(
       db, postgres, signal, async (transaction, run) => {
-        const sources = this.executionSources(transaction, postgres, query, callerRef, decision);
-        if (!postgres) await this.guardSqliteRows(transaction, sources.cohort, run);
+        const sources = executionSources(transaction, postgres, query, callerRef, decision);
+        if (!postgres) await this.guardSqliteRows(transaction, sources.cohortMetadata, run);
         return this.readMatchingPage(transaction, postgres, sources, query, limit, run);
       },
     );
@@ -197,8 +161,8 @@ export class DatabaseHistoryStore {
     const postgres = this.isPostgres(db);
     const nextOffset = offset + limit;
     const items = await this.workload.run(db, postgres, signal, (transaction, run) => {
-      const { base, metadata } = this.metadataQueries(transaction, postgres, query, callerRef, decision);
-      return this.readPageItems(transaction, postgres, metadata(base), ids.slice(offset, nextOffset), query, run);
+      const { pageMetadata } = executionSources(transaction, postgres, query, callerRef, decision);
+      return this.readPageItems(transaction, postgres, pageMetadata, ids.slice(offset, nextOffset), query, run);
     });
     const page: ExecutionAnalytics['page'] = {
       offset,
@@ -232,121 +196,6 @@ export class DatabaseHistoryStore {
     return ['pg', 'postgres', 'postgresql'].includes(db.client.config.client);
   }
 
-  private metadataQueries(
-    db: Knex,
-    postgres: boolean,
-    query: HistoryQuery,
-    callerRef: string,
-    decision: QueryPermissionResponse,
-  ) {
-    const json = (column: string, path: string[]) =>
-      postgres
-        ? `(${column}::jsonb #>> '{${path.join(',')}}')`
-        : `json_extract(${column}, '$.${path.join('.')}')`;
-    const userRef = `COALESCE(t.created_by, ${json('t.spec', [
-      'user',
-      'ref',
-    ])})`;
-    const templateRef = `COALESCE(${json('t.spec', [
-      'templateInfo',
-      'entityRef',
-    ])}, 'unknown')`;
-    const templateName = `COALESCE(${json('t.spec', [
-      'templateInfo',
-      'entity',
-      'metadata',
-      'title',
-    ])}, ${json('t.spec', [
-      'templateInfo',
-      'entity',
-      'metadata',
-      'name',
-    ])}, ${json('t.spec', ['templateInfo', 'entityRef'])}, 'Unknown template')`;
-    const base = db('tasks as t');
-    if (decision.result === AuthorizeResult.CONDITIONAL)
-      applyConditions(base, decision.conditions);
-    if (query.scope === 'mine') base.whereRaw(`${userRef} = ?`, [callerRef]);
-    else if (query.userRef) base.whereRaw(`${userRef} = ?`, [query.userRef]);
-    if (query.teamMembers) {
-      if (query.teamMembers.length)
-        base.whereRaw(
-          `${userRef} IN (${query.teamMembers.map(() => '?').join(', ')})`,
-          query.teamMembers,
-        );
-      else base.whereRaw('1 = 0');
-    }
-
-    // Membership intersects task permissions before any counts or facets.
-    const metadata = (source: Knex.QueryBuilder) =>
-      source
-        .clone()
-        .select(
-          't.id',
-          't.status',
-          't.created_at',
-          db.raw(`${templateRef} AS template_ref`),
-          db.raw(`${templateName} AS template_name`),
-          db.raw(`${userRef} AS user_ref`),
-        );
-    return { base, metadata, templateRef };
-  }
-
-  private executionSources(
-    db: Knex,
-    postgres: boolean,
-    query: HistoryQuery,
-    callerRef: string,
-    decision: QueryPermissionResponse,
-  ) {
-    const { base, metadata, templateRef } = this.metadataQueries(db, postgres, query, callerRef, decision);
-    const cohort = base.clone();
-    if (!query.allTime) {
-      cohort
-        .where('t.created_at', '>=', postgres ? query.from : query.from.slice(0, 19).replace('T', ' '))
-        .where('t.created_at', '<', postgres ? query.to : query.to.slice(0, 19).replace('T', ' '));
-    }
-    if (query.templateRef) cohort.whereRaw(`${templateRef} = ?`, [query.templateRef]);
-    return { cohort, cohortMetadata: metadata(cohort), pageMetadata: metadata(base) };
-  }
-
-  private facetChoices(db: Knex, source: Knex.QueryBuilder, facet: ExecutionFacet, search = '') {
-    const choices = facet === 'template'
-      ? db.from(db.from(source.clone().as('authorized')).select(
-          'template_ref AS id',
-          'template_name AS name',
-          db.raw('ROW_NUMBER() OVER (PARTITION BY template_ref ORDER BY created_at DESC, id DESC) AS latest_rank'),
-        ).as('ranked_choices')).select('id', 'name').where('latest_rank', 1)
-      : db.from(source.clone().as('choices')).distinct('user_ref AS id', 'user_ref AS name').whereNotNull('user_ref').whereNot('user_ref', '');
-    const result = db.from(choices.as('facet_choices')).select('id', 'name');
-    if (search) {
-      const pattern = `%${search.toLowerCase().replace(/[!%_]/g, value => `!${value}`)}%`;
-      result.where(builder => builder
-        .whereRaw("LOWER(id) LIKE ? ESCAPE '!'", [pattern])
-        .orWhereRaw("LOWER(name) LIKE ? ESCAPE '!'", [pattern]));
-    }
-    return result.orderByRaw('LOWER(name) ASC').orderBy('id').limit(101);
-  }
-
-  private facetMetadata(
-    db: Knex,
-    postgres: boolean,
-    query: HistoryQuery,
-    callerRef: string,
-    decision: QueryPermissionResponse,
-    facet: ExecutionFacet,
-  ) {
-    const facetQuery = {
-      ...query,
-      ...(facet === 'user' && query.scope === 'all' ? { userRef: undefined } : {}),
-    };
-    const { base, metadata, templateRef } = this.metadataQueries(db, postgres, facetQuery, callerRef, decision);
-    if (!query.allTime) base
-      .where('t.created_at', '>=', postgres ? query.from : query.from.slice(0, 19).replace('T', ' '))
-      .where('t.created_at', '<', postgres ? query.to : query.to.slice(0, 19).replace('T', ' '));
-    if (facet === 'user' && query.templateRef) base.whereRaw(`${templateRef} = ?`, [query.templateRef]);
-    return metadata(base);
-  }
-
   private async guardSqliteRows(db: Knex, source: Knex.QueryBuilder, run: RunHistoryQuery) {
     // Native synchronous SQLite statements cannot be interrupted by a timer.
     // Check a bounded set of IDs before timing projections or facet windows.
@@ -367,15 +216,28 @@ export class DatabaseHistoryStore {
     this.validateAccess(query, decision);
     const db = await this.getDatabase();
     const postgres = this.isPostgres(db);
-    return this.workload.run(db, postgres, signal, async (transaction, run) => {
-      const source = this.facetMetadata(transaction, postgres, query, callerRef, decision, facet);
-      if (!postgres) await this.guardSqliteRows(transaction, source, run);
-      const choices = await run(this.facetChoices(transaction, source, facet, search));
-      return {
-        items: choices.slice(0, 100).map(row => ({ id: row.id as string, name: row.name as string })),
-        hasMore: choices.length > 100,
-      };
-    });
+    return this.workload.run(db, postgres, signal, (transaction, run) =>
+      this.readFacet(transaction, postgres, query, callerRef, decision, facet, run, search),
+    );
+  }
+
+  private async readFacet(
+    db: Knex,
+    postgres: boolean,
+    query: HistoryQuery,
+    callerRef: string,
+    decision: QueryPermissionResponse,
+    facet: ExecutionFacet,
+    run: RunHistoryQuery,
+    search = '',
+  ): Promise<ExecutionFacetPage> {
+    const { cohortMetadata } = executionSources(db, postgres, query, callerRef, decision, facet);
+    if (!postgres) await this.guardSqliteRows(db, cohortMetadata, run);
+    const choices = await run(facetChoices(db, cohortMetadata, facet, search));
+    return {
+      items: choices.slice(0, FACET_LIMIT).map(row => ({ id: row.id, name: row.name })),
+      hasMore: choices.length > FACET_LIMIT,
+    };
   }
 
   private async readPageItems(
@@ -430,13 +292,17 @@ export class DatabaseHistoryStore {
     limit: number,
     run: RunHistoryQuery,
     snapshot?: { ids: string[]; offset: number },
+    cohortTotal?: number,
   ) {
     const details = filterExecutionDetails(
       db.from(sources.cohortMetadata.clone().as('cohort')), query,
     );
     const offset = snapshot?.offset ?? query.offset ?? 0;
-    const count = snapshot ? undefined : await run(details.clone().count({ total: '*' }).first());
-    const total = snapshot?.ids.length ?? Number(count?.total ?? 0);
+    const knownTotal = snapshot?.ids.length ??
+      (query.status || query.query ? undefined : cohortTotal);
+    const total = knownTotal ?? Number(
+      (await run(details.clone().count({ total: '*' }).first()))?.total ?? 0,
+    );
     const page: ExecutionAnalytics['page'] = {
       offset, limit, total, hasMore: offset + limit < total,
     };
@@ -475,24 +341,28 @@ export class DatabaseHistoryStore {
     snapshot?: { id: string; ids: string[]; offset: number },
   ): Promise<{ analytics: ExecutionAnalytics; snapshotIds?: string[] }> {
     // A transaction has one connection; execute its statements sequentially.
-    const sources = this.executionSources(db, postgres, query, callerRef, decision);
+    const sources = executionSources(db, postgres, query, callerRef, decision);
     if (!postgres) {
-      await this.guardSqliteRows(db, sources.cohort, run);
+      await this.guardSqliteRows(db, sources.cohortMetadata, run);
     }
-    const templateSource = this.facetMetadata(db, postgres, query, callerRef, decision, 'template');
-    const userSource = this.facetMetadata(db, postgres, query, callerRef, decision, 'user');
-    if (!postgres) {
-      await this.guardSqliteRows(db, templateSource, run);
-      await this.guardSqliteRows(db, userSource, run);
-    }
-    const templateChoices = await run(this.facetChoices(db, templateSource, 'template'));
-    const userChoices = await run(this.facetChoices(db, userSource, 'user'));
-    const executions = executionProjection(db, sources.cohortMetadata, postgres);
     const { summary, templates, users, rollupsTruncated, oldestAt } = await readSummaryAndRollups(
-      db, executions, this.maxHistoryRows, run,
+      db, postgres, sources.cohortMetadata, this.maxHistoryRows, run,
     );
+    // Each facet ignores its own filter. Reuse rollups only for a complete, matching list.
+    const loadChoices = (facet: ExecutionFacet) =>
+      this.readFacet(db, postgres, query, callerRef, decision, facet, run);
+    const templateChoices =
+      !query.templateRef && !rollupsTruncated.templates && templates.length <= FACET_LIMIT
+        ? { items: templates, hasMore: false }
+        : await loadChoices('template');
+    // User rollups can include an extra group for tasks with no creator.
+    const userChoices =
+      !query.userRef && !rollupsTruncated.users &&
+      users.length <= FACET_LIMIT && users.length === summary.users
+        ? { items: users, hasMore: false }
+        : await loadChoices('user');
     const { items, page, snapshotIds } = await this.readMatchingPage(
-      db, postgres, sources, query, limit, run, snapshot,
+      db, postgres, sources, query, limit, run, snapshot, summary.total,
     );
     const activity = await readDailyActivity(db, postgres, sources.cohortMetadata, query, run);
     return { snapshotIds, analytics: {
@@ -505,19 +375,11 @@ export class DatabaseHistoryStore {
       activity,
       page,
       facets: {
-        templates: [
-          ...new Map(
-            templateChoices.slice(0, 100).map(row => [
-              row.id,
-              { id: row.id as string, name: row.name as string },
-            ]),
-          ).values(),
-        ].sort((a, b) => a.name.localeCompare(b.name)),
-        users: userChoices.slice(0, 100)
-          .map(row => row.id as string)
-          .filter(Boolean)
-          .sort(),
-        hasMore: { templates: templateChoices.length > 100, users: userChoices.length > 100 },
+        templates: templateChoices.items
+          .map(({ id, name }) => ({ id, name }))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+        users: userChoices.items.map(row => row.id).sort(),
+        hasMore: { templates: templateChoices.hasMore, users: userChoices.hasMore },
       },
       window: {
         historySource: 'database' as const,
