@@ -4,8 +4,8 @@ import {
   coreApis,
   createFrontendPlugin,
 } from '@backstage/frontend-plugin-api';
-import { executionsApiRef, ExecutionsClient } from './api';
-import { TemplatePulseIcon } from './TemplatePulseIcon';
+import { executionsApiRef, ExecutionsClient } from './api/ExecutionsApi';
+import { TemplatePulseIcon } from './components/TemplatePulseIcon';
 import { rootRouteRef, taskRouteRef, entityRouteRef } from './routes';
 
 const executionsApi = ApiBlueprint.make({
@@ -24,7 +24,7 @@ const executionsPage = PageBlueprint.make({
     title: 'Template Pulse',
     icon: <TemplatePulseIcon />,
     loader: () =>
-      import('./TemplatePulsePage').then(m => <m.TemplatePulsePage />),
+      import('./dashboard/TemplatePulsePage').then(m => <m.TemplatePulsePage />),
   },
 });
 

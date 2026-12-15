@@ -13,7 +13,7 @@ const titles: Record<LoadTarget, string> = {
   access: 'Could not check access',
   analytics: 'Could not load this view',
   executions: 'Could not load runs',
-  pagination: 'Could not load more runs',
+  pagination: 'Could not load this page of runs',
 };
 
 export function getLoadError(cause: unknown, target: LoadTarget): LoadError {
@@ -21,6 +21,7 @@ export function getLoadError(cause: unknown, target: LoadTarget): LoadError {
   const error = response?.cause ?? (cause instanceof Error ? cause : undefined);
   const message = error?.message ?? '';
   const status = response?.statusCode;
+  const invalidInput = status === 400 || error?.name === 'InputError';
   const guidance = (title: string, description: string, retryable = false) => ({
     target,
     title,
@@ -28,7 +29,7 @@ export function getLoadError(cause: unknown, target: LoadTarget): LoadError {
     retryable,
   });
 
-  if (target === 'pagination' && /cursor/i.test(message))
+  if (target === 'pagination' && invalidInput)
     return {
       ...guidance(
         'Reload these runs',
@@ -76,7 +77,7 @@ export function getLoadError(cause: unknown, target: LoadTarget): LoadError {
       'Use fewer search characters, a shorter date range, or a specific template or user. Then try again.',
     );
 
-  if (/require the database history source/i.test(message))
+  if (/requires? the database history source/i.test(message))
     return guidance(
       'This search needs database history',
       'Choose a date range, such as the last 30 days. Ask your administrator to enable database history to search older runs or load more results.',
@@ -94,7 +95,7 @@ export function getLoadError(cause: unknown, target: LoadTarget): LoadError {
       'Ask your administrator for access to your runs or runs across the organization.',
     );
 
-  if (status === 400 || error?.name === 'InputError')
+  if (invalidInput)
     return guidance(
       'Check your filters',
       'Reset the filters, or choose a date range of 1–366 days and a search of up to 200 characters.',

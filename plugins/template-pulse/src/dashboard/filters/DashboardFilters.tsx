@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useApi } from '@backstage/frontend-plugin-api';
 import {
   Button,
   Card,
@@ -16,16 +17,63 @@ import type {
   ExecutionFacet,
   ExecutionFacetPage,
 } from '@abayramli/backstage-plugin-template-pulse-common';
+import { executionsApiRef } from '../../api/ExecutionsApi';
 import {
   recentRange,
+  validateRange,
   type DashboardSelection,
   type ChangeSelection,
-} from './dashboardState';
+} from '../dashboardState';
 import {
   EntityFilterSelect,
   ResetIcon,
   entityFilterName,
+  type EntityFilterSearch,
 } from './FilterControls';
+
+function TeamFilter({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: ChangeSelection;
+}) {
+  const api = useApi(executionsApiRef);
+  const loadTeams = useMemo<EntityFilterSearch | undefined>(() => {
+    if (api.searchTeams) return api.searchTeams.bind(api);
+    if (!api.getTeams) return undefined;
+    // Older API implementations only expose the full list.
+    const getTeams = api.getTeams.bind(api);
+    let teams: ExecutionFacetPage['items'];
+    return async (search, signal) => {
+      teams ??= await getTeams(signal);
+      const term = search.trim().toLowerCase();
+      return {
+        items: teams.filter(({ id, name }) =>
+          `${name} ${id}`.toLowerCase().includes(term),
+        ),
+        hasMore: false,
+      };
+    };
+  }, [api]);
+  const options = [{ id: 'any', label: 'All teams' }];
+  if (value !== 'any') options.push({ id: value, label: value });
+  return (
+    <EntityFilterSelect
+      label="Team"
+      labelHelp={
+        value !== 'any'
+          ? 'Shows runs by people who are currently direct members of this team.'
+          : undefined
+      }
+      value={value}
+      onChange={team => onChange({ team, user: 'any' })}
+      options={options}
+      loadOptions={loadTeams}
+      loadOnOpen
+    />
+  );
+}
 
 export function DashboardFilters({
   selection,
@@ -34,9 +82,6 @@ export function DashboardFilters({
   facets,
   userRefs,
   userNames,
-  teams,
-  teamsError,
-  invalidRange,
   searchFacets,
 }: {
   selection: DashboardSelection;
@@ -45,9 +90,6 @@ export function DashboardFilters({
   facets: ExecutionAnalytics['facets'];
   userRefs: string[];
   userNames: Record<string, string>;
-  teams: { id: string; name: string }[];
-  teamsError: boolean;
-  invalidRange: boolean;
   searchFacets?: (
     facet: ExecutionFacet,
     search: string,
@@ -57,34 +99,12 @@ export function DashboardFilters({
   const { scope, range, allHistory, template, user, team } = selection;
   const [rangeWarning, setRangeWarning] = useState<string>();
   const [draftRange, setDraftRange] = useState(range);
-  const loadTemplates = useCallback(
-    async (search: string, signal: AbortSignal) => {
-      if (!searchFacets) throw new Error('Filter search is unavailable');
-      const page = await searchFacets('template', search, signal);
-      return {
-        ...page,
-        items: page.items.map(item => ({
-          id: item.id,
-          label: item.name,
-          description: item.id,
-        })),
-      };
-    },
+  const loadTemplates = useMemo(
+    () => searchFacets?.bind(null, 'template'),
     [searchFacets],
   );
-  const loadUsers = useCallback(
-    async (search: string, signal: AbortSignal) => {
-      if (!searchFacets) throw new Error('Filter search is unavailable');
-      const page = await searchFacets('user', search, signal);
-      return {
-        ...page,
-        items: page.items.map(item => ({
-          id: item.id,
-          label: item.name === item.id ? entityFilterName(item.id) : item.name,
-          description: item.id,
-        })),
-      };
-    },
+  const loadUsers = useMemo(
+    () => searchFacets?.bind(null, 'user'),
     [searchFacets],
   );
   const rangeStart = range.start.toString();
@@ -123,17 +143,6 @@ export function DashboardFilters({
       description: userNames[id] ? entityFilterName(id) : undefined,
     }))
     .sort((a, b) => a.label.localeCompare(b.label));
-  const teamOptions = teams.map(item => ({
-    id: item.id,
-    label: item.name,
-    description: entityFilterName(item.id),
-  }));
-  if (team !== 'any' && !teamOptions.some(item => item.id === team))
-    teamOptions.push({
-      id: team,
-      label: entityFilterName(team),
-      description: team,
-    });
   const canResetDashboard = Boolean(
     allHistory ||
       selectedPreset !== 30 ||
@@ -260,9 +269,9 @@ export function DashboardFilters({
                     size="small"
                     value={draftRange}
                     maxValue={today('UTC')}
-                    isInvalid={Boolean(rangeWarning || invalidRange)}
+                    isInvalid={Boolean(rangeWarning)}
                     aria-describedby={
-                      rangeWarning || invalidRange
+                      rangeWarning
                         ? 'template-pulse-analytics-date-error'
                         : undefined
                     }
@@ -271,13 +280,7 @@ export function DashboardFilters({
                       const start = parseDate(value.start.toString());
                       const end = parseDate(value.end.toString());
                       setDraftRange({ start, end });
-                      let warning: string | undefined;
-                      if (start.compare(end) > 0)
-                        warning = 'The end date cannot be before the start date.';
-                      else if (start.add({ days: 365 }).compare(end) < 0)
-                        warning = 'Choose a range of up to 366 days.';
-                      else if (end.compare(today('UTC')) > 0)
-                        warning = 'Choose today or an earlier end date.';
+                      const warning = validateRange({ start, end });
                       setRangeWarning(warning);
                       if (!warning)
                         onChange({
@@ -286,7 +289,7 @@ export function DashboardFilters({
                         });
                     }}
                   />
-                  {(rangeWarning || invalidRange) && (
+                  {rangeWarning && (
                     <Text
                       id="template-pulse-analytics-date-error"
                       className="template-pulse-analytics-date-error"
@@ -294,7 +297,7 @@ export function DashboardFilters({
                       color="danger"
                       role="alert"
                     >
-                      {rangeWarning ?? 'Choose a range of up to 366 days.'}
+                      {rangeWarning}
                     </Text>
                   )}
                 </>
@@ -304,7 +307,7 @@ export function DashboardFilters({
               label="Template"
               value={template}
               onChange={value => onChange({ template: value })}
-              loadOptions={searchFacets ? loadTemplates : undefined}
+              loadOptions={loadTemplates}
               hasMore={facets.hasMore?.templates}
               options={[
                 { id: 'any', label: 'All templates' },
@@ -319,34 +322,19 @@ export function DashboardFilters({
               ]}
             />
             {scope === 'all' && (
-              <EntityFilterSelect
-                label="Team"
-                labelHelp={
-                  team !== 'any'
-                    ? 'Shows runs by people who are currently direct members of this team.'
-                    : undefined
-                }
-                value={team}
-                onChange={value => onChange({ team: value, user: 'any' })}
-                options={[{ id: 'any', label: 'All teams' }, ...teamOptions]}
-              />
+              <TeamFilter value={team} onChange={onChange} />
             )}
             {scope === 'all' && (
               <EntityFilterSelect
                 label="User"
                 value={user}
                 onChange={value => onChange({ user: value })}
-                loadOptions={searchFacets ? loadUsers : undefined}
+                loadOptions={loadUsers}
                 hasMore={facets.hasMore?.users}
                 options={[{ id: 'any', label: 'All users' }, ...userOptions]}
               />
             )}
           </div>
-          {scope === 'all' && teamsError && (
-            <Text variant="body-small" color="secondary" role="status">
-              Teams could not be loaded. Refresh to try again.
-            </Text>
-          )}
         </section>
       </CardBody>
     </Card>

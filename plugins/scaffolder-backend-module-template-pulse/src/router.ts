@@ -12,7 +12,7 @@ import {
   type TeamMembersClient,
 } from '@abayramli/backstage-plugin-template-pulse-node';
 import Router from 'express-promise-router';
-import type { DatabaseHistoryStore } from './historyStore';
+import type { DatabaseHistoryStore } from './history/historyStore';
 
 export function createRouter(options: {
   httpAuth: HttpAuthService;
