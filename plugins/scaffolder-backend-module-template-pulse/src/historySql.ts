@@ -40,6 +40,7 @@ export function executionProjection(
   db: Knex,
   cohort: Knex.QueryBuilder,
   postgres: boolean,
+  purpose: 'details' | 'metrics' = 'details',
 ) {
   const eventStatus = postgres
     ? "(e.body::jsonb #>> '{status}')"
@@ -47,13 +48,14 @@ export function executionProjection(
   const finishedAt = db('task_events as e')
     .max('e.created_at')
     .whereRaw('?? = ??', ['e.task_id', 't.id'])
+    .whereRaw('?? >= ??', ['e.created_at', 't.created_at'])
     .whereIn('e.event_type', ['completion', 'cancelled'])
-    .andWhere(builder =>
-      builder
-        .whereRaw(`${eventStatus} IS NULL`)
-        .orWhereRaw(`${eventStatus} = t.status`),
-    );
+    .whereRaw(`COALESCE(${eventStatus}, t.status) = t.status`);
   const metadata = cohort.clone().select(finishedAt.as('finished_at'));
+  // Only successful runs contribute timings to the summary and rollups.
+  const timed = purpose === 'metrics'
+    ? "status = 'completed'"
+    : "status IN ('completed', 'failed', 'cancelled')";
   const elapsed = postgres
     ? 'EXTRACT(EPOCH FROM (finished_at - created_at)) * 1000'
     : 'ROUND((julianday(finished_at) - julianday(created_at)) * 86400000)';
@@ -67,10 +69,7 @@ export function executionProjection(
       'template_name',
       'user_ref',
     )
-    .select(
-      db.raw(`CASE WHEN status IN ('completed', 'failed', 'cancelled')
-      AND finished_at >= created_at THEN ${elapsed} END AS duration_ms`),
-    );
+    .select(db.raw(`CASE WHEN ${timed} THEN ${elapsed} END AS duration_ms`));
 }
 
 /** Search is literal, parameterized and limited to the same public metadata as service history. */
@@ -106,25 +105,28 @@ export function filterExecutionDetails(
 export function metricsQuery(
   db: Knex,
   executions: Knex.QueryBuilder,
+  postgres: boolean,
   group?: 'template' | 'user',
 ) {
   const groupColumn =
     group === 'template' ? 'template_ref' : "COALESCE(user_ref, 'unknown')";
   const partition = group ? `PARTITION BY ${groupColumn}` : '';
-  const successful = "status = 'completed' AND duration_ms IS NOT NULL";
-  const ranked = db
-    .from(executions.clone().as('executions'))
-    .select('*')
-    .select(
-      db.raw(`ROW_NUMBER() OVER (${partition} ORDER BY
-      CASE WHEN ${successful} THEN 0 ELSE 1 END, duration_ms, id) AS duration_rank`),
-      db.raw(
-        `SUM(CASE WHEN ${successful} THEN 1 ELSE 0 END) OVER (${partition}) AS timed_count`,
-      ),
-      db.raw(
-        `ROW_NUMBER() OVER (${partition} ORDER BY created_at DESC, id DESC) AS latest_rank`,
-      ),
+  const ranked = db.from(executions.clone().as('executions')).select('*');
+  if (!postgres) {
+    ranked.select(
+      db.raw(`ROW_NUMBER() OVER (${partition} ORDER BY duration_ms NULLS LAST) AS duration_rank`),
+      db.raw(`COUNT(duration_ms) OVER (${partition}) AS timed_count`),
     );
+  }
+  if (group === 'template') {
+    ranked.select(db.raw(
+      `ROW_NUMBER() OVER (${partition} ORDER BY created_at DESC, id DESC) AS latest_rank`,
+    ));
+  }
+  const p95 = postgres
+    ? 'PERCENTILE_DISC(0.95) WITHIN GROUP (ORDER BY duration_ms)'
+    : `MAX(CASE WHEN duration_rank = CAST((timed_count * 95 + 99) / 100 AS INTEGER)
+      THEN duration_ms END)`;
   const result = db.from(ranked.as('ranked')).select(
     db.raw('COUNT(*) AS total'),
     db.raw(
@@ -139,11 +141,9 @@ export function metricsQuery(
     ),
     db.raw("COUNT(DISTINCT NULLIF(user_ref, '')) AS users"),
     db.raw("COUNT(DISTINCT NULLIF(template_ref, 'unknown')) AS templates"),
-    db.raw(`SUM(CASE WHEN ${successful} THEN 1 ELSE 0 END) AS timed_completed`),
-    db.raw(`AVG(CASE WHEN ${successful} THEN duration_ms END) AS average_ms`),
-    db.raw(`MAX(CASE WHEN ${successful}
-      AND duration_rank = CAST((timed_count * 95 + 99) / 100 AS INTEGER)
-      THEN duration_ms END) AS p95_ms`),
+    db.raw('COUNT(duration_ms) AS timed_completed'),
+    db.raw('AVG(duration_ms) AS average_ms'),
+    db.raw(`${p95} AS p95_ms`),
   );
   if (group) {
     result
@@ -151,9 +151,9 @@ export function metricsQuery(
         db.raw(`${groupColumn} AS id`),
         db.raw('MAX(created_at) AS last_run'),
       )
-      .select(
-        db.raw('MAX(CASE WHEN latest_rank = 1 THEN template_name END) AS name'),
-      )
+      .select(db.raw(group === 'template'
+        ? 'MAX(CASE WHEN latest_rank = 1 THEN template_name END) AS name'
+        : 'NULL AS name'))
       .groupByRaw(groupColumn);
   }
   return result;
@@ -187,16 +187,18 @@ export function mapMetrics(row: Record<string, unknown>): ExecutionMetrics {
 
 export async function readSummaryAndRollups(
   db: Knex,
-  executions: Knex.QueryBuilder,
+  postgres: boolean,
+  cohort: Knex.QueryBuilder,
   maxHistoryRows: number,
   run: RunHistoryQuery,
 ) {
-  // Materialize completion timings once for the three ranking dimensions.
+  // Materialize completion timings once for the three aggregations.
+  const executions = executionProjection(db, cohort, postgres, 'metrics');
   const metricSource = db.select('*').from('execution_cohort');
-  const summaryQuery = metricsQuery(db, metricSource)
+  const summaryQuery = metricsQuery(db, metricSource, postgres)
     .select(db.raw('MIN(created_at) AS oldest_at'))
     .select(db.raw("'summary' AS kind, NULL AS id, NULL AS name, MAX(created_at) AS last_run"));
-  const groupedMetrics = (kind: 'template' | 'user') => metricsQuery(db, metricSource, kind)
+  const groupedMetrics = (kind: 'template' | 'user') => metricsQuery(db, metricSource, postgres, kind)
     .select(db.raw('MIN(created_at) AS oldest_at'))
     .select(db.raw('? AS kind', [kind]))
     .orderBy('total', 'desc').orderBy('id').limit(maxHistoryRows + 1);

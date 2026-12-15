@@ -430,13 +430,17 @@ export class DatabaseHistoryStore {
     limit: number,
     run: RunHistoryQuery,
     snapshot?: { ids: string[]; offset: number },
+    cohortTotal?: number,
   ) {
     const details = filterExecutionDetails(
       db.from(sources.cohortMetadata.clone().as('cohort')), query,
     );
     const offset = snapshot?.offset ?? query.offset ?? 0;
-    const count = snapshot ? undefined : await run(details.clone().count({ total: '*' }).first());
-    const total = snapshot?.ids.length ?? Number(count?.total ?? 0);
+    const knownTotal = snapshot?.ids.length ??
+      (query.status || query.query ? undefined : cohortTotal);
+    const total = knownTotal ?? Number(
+      (await run(details.clone().count({ total: '*' }).first()))?.total ?? 0,
+    );
     const page: ExecutionAnalytics['page'] = {
       offset, limit, total, hasMore: offset + limit < total,
     };
@@ -479,20 +483,27 @@ export class DatabaseHistoryStore {
     if (!postgres) {
       await this.guardSqliteRows(db, sources.cohort, run);
     }
-    const templateSource = this.facetMetadata(db, postgres, query, callerRef, decision, 'template');
-    const userSource = this.facetMetadata(db, postgres, query, callerRef, decision, 'user');
-    if (!postgres) {
-      await this.guardSqliteRows(db, templateSource, run);
-      await this.guardSqliteRows(db, userSource, run);
-    }
-    const templateChoices = await run(this.facetChoices(db, templateSource, 'template'));
-    const userChoices = await run(this.facetChoices(db, userSource, 'user'));
-    const executions = executionProjection(db, sources.cohortMetadata, postgres);
     const { summary, templates, users, rollupsTruncated, oldestAt } = await readSummaryAndRollups(
-      db, executions, this.maxHistoryRows, run,
+      db, postgres, sources.cohortMetadata, this.maxHistoryRows, run,
     );
+    // Each facet ignores its own filter. Reuse rollups only for a complete, matching list.
+    const loadChoices = async (facet: ExecutionFacet) => {
+      const source = this.facetMetadata(db, postgres, query, callerRef, decision, facet);
+      if (!postgres) await this.guardSqliteRows(db, source, run);
+      return run(this.facetChoices(db, source, facet));
+    };
+    const templateChoices =
+      !query.templateRef && !rollupsTruncated.templates && templates.length <= 100
+        ? templates
+        : await loadChoices('template');
+    // User rollups can include an extra group for tasks with no creator.
+    const userChoices =
+      !query.userRef && !rollupsTruncated.users &&
+      users.length <= 100 && users.length === summary.users
+        ? users
+        : await loadChoices('user');
     const { items, page, snapshotIds } = await this.readMatchingPage(
-      db, postgres, sources, query, limit, run, snapshot,
+      db, postgres, sources, query, limit, run, snapshot, summary.total,
     );
     const activity = await readDailyActivity(db, postgres, sources.cohortMetadata, query, run);
     return { snapshotIds, analytics: {
