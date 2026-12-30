@@ -49,8 +49,11 @@ export function TemplatePulsePage() {
           table.column = 'total';
           table.direction = 'descending';
         }
+        const keepRunPage = changes.table ||
+          (changes.view && changes.search === undefined && !changes.scope);
         return writeSelection(current, {
           ...previous,
+          runOffset: keepRunPage ? previous.runOffset : 0,
           table,
           ...changes,
         });

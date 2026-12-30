@@ -171,6 +171,23 @@ export function EntityFilterSelect({
   const { initial, results, moreAvailable, status, retry } = useDropdownSearch(
     open ? loadOptions : undefined, term, loadOnOpen, hasMore,
   );
+  // A restored team can be outside the first page of the catalog dropdown.
+  useEffect(() => {
+    if (!loadOnOpen || !loadOptions || value === 'any' || selectedOption?.id === value)
+      return undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+    loadOptions(entityName(value), signal)
+      .then(page => {
+        const match = page.items.find(item => item.id === value);
+        if (match && !signal.aborted) setSelectedOption(toOption(match));
+      })
+      .catch(() => {
+        // Keep the team reference when the catalog is unavailable.
+      });
+    return () => controller.abort();
+  }, [loadOnOpen, loadOptions, value, selectedOption?.id]);
+
   const visibleOptions = matchingOptions(options, selectedOption, term, initial, results);
   if (status === 'failed') visibleOptions.push(retryOption);
   let optionsHint: string | undefined;

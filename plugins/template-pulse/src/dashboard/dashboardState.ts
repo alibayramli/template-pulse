@@ -24,6 +24,7 @@ export type TableSettings = {
 };
 
 export const tablePageSizes = [10, 20, 50];
+export const runPageSizes = [20, 50, 100];
 
 export type DashboardSelection = {
   scope: ExecutionScope;
@@ -35,6 +36,8 @@ export type DashboardSelection = {
   /** Execution list filters; preserved across tabs without changing analytics. */
   status: string;
   search: string;
+  runOffset: number;
+  runPageSize: number;
   sortBy: ExecutionSortField;
   sortDirection: ExecutionSortDirection;
   table: TableSettings;
@@ -98,6 +101,8 @@ export function readSelection(
   const column = params.get('tableSort');
   const pageSize = Number(params.get('pageSize'));
   const page = Number(params.get('page'));
+  const runOffset = Number(params.get('runOffset'));
+  const runPageSize = Number(params.get('runPageSize'));
   const tableFields = [
     'name', 'total', 'failed', 'successRate', 'averageMs', 'p95Ms', 'lastRun',
   ];
@@ -116,6 +121,8 @@ export function readSelection(
       ? status!
       : 'any',
     search: value('q', '', 200),
+    runOffset: Number.isSafeInteger(runOffset) && runOffset > 0 ? runOffset : 0,
+    runPageSize: runPageSizes.includes(runPageSize) ? runPageSize : 20,
     sortBy: executionSortFields.includes(sortBy as ExecutionSortField)
       ? (sortBy as ExecutionSortField)
       : 'createdAt',
@@ -150,6 +157,8 @@ export function writeSelection(
     'team',
     'status',
     'q',
+    'runOffset',
+    'runPageSize',
     'view',
     'sortBy',
     'sortDirection',
@@ -170,6 +179,9 @@ export function writeSelection(
     next.set('team', selection.team);
   if (selection.status !== 'any') next.set('status', selection.status);
   if (selection.search) next.set('q', selection.search);
+  if (selection.runOffset) next.set('runOffset', String(selection.runOffset));
+  if (selection.runPageSize !== 20)
+    next.set('runPageSize', String(selection.runPageSize));
   if (selection.sortBy !== 'createdAt') next.set('sortBy', selection.sortBy);
   if (selection.sortDirection !== 'descending')
     next.set('sortDirection', selection.sortDirection);

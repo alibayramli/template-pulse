@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -29,26 +29,46 @@ import { useRunPagination } from './hooks/useRunPagination';
 import { useDashboardRows } from './hooks/useDashboardRows';
 
 const SEARCH_DEBOUNCE_MS = 600;
+const LOADING_INDICATOR_DELAY_MS = 200;
+
+function useLoadingIndicator(busy: boolean) {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!busy) {
+      setVisible(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => setVisible(true), LOADING_INDICATOR_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [busy]);
+  return busy && visible;
+}
 
 function RunFilters({
   search,
   status,
   onChange,
+  onDraftChange,
 }: {
   search: string;
   status: string;
   onChange: ChangeSelection;
+  onDraftChange: (draft?: string) => void;
 }) {
   const [draftSearch, setDraftSearch] = useState(search);
   useEffect(() => setDraftSearch(search), [search]);
   useEffect(() => {
     if (draftSearch === search) return undefined;
+    if (draftSearch.trim() !== search.trim()) onDraftChange(draftSearch);
     const timer = setTimeout(
       () => onChange({ search: draftSearch }, true),
       SEARCH_DEBOUNCE_MS,
     );
-    return () => clearTimeout(timer);
-  }, [draftSearch, search, onChange]);
+    return () => {
+      clearTimeout(timer);
+      onDraftChange(undefined);
+    };
+  }, [draftSearch, search, onChange, onDraftChange]);
   const canReset = Boolean(draftSearch || search || status !== 'any');
 
   return (
@@ -102,6 +122,13 @@ export function AnalyticsDashboard({
 }) {
   const { scope, status, search, view, sortBy, sortDirection } =
     selection;
+  // Keep the draft available to tab navigation without rendering the table on every key.
+  const draftSearch = useRef<string>();
+  const [searchPending, setSearchPending] = useState(false);
+  const onDraftChange = useCallback((draft?: string) => {
+    draftSearch.current = draft;
+    setSearchPending(draft !== undefined);
+  }, []);
   const {
     result,
     runQuery,
@@ -111,11 +138,15 @@ export function AnalyticsDashboard({
     error: analyticsError,
     loading,
     updatingExecutions,
-    showLoadingIndicator,
   } = useExecutionAnalytics(selection, revision);
+  const updatingAnalytics = loading && !updatingExecutions;
+  const runsPending = searchPending || loading;
+  const showLoadingIndicator = useLoadingIndicator(runsPending);
   const runs = useRunPagination(
     result,
-    loading || analyticsError ? undefined : runQuery,
+    runsPending || analyticsError ? undefined : runQuery,
+    selection,
+    onChange,
   );
   const { userRefs, userNames, summaryPage } = useDashboardRows(
     selection,
@@ -146,7 +177,7 @@ export function AnalyticsDashboard({
             kind={kind}
             {...summaryPage}
             personal={scope === 'mine'}
-            isStale={loading && !updatingExecutions}
+            isStale={updatingAnalytics}
             selection={selection.table}
             onChange={table => onChange({ table }, true)}
             onSelect={id =>
@@ -189,7 +220,7 @@ export function AnalyticsDashboard({
           )}
         </Flex>
       )}
-      {loading && !updatingExecutions && (
+      {updatingAnalytics && (
         <div
           className="template-pulse-analytics-loading-status"
           role="status"
@@ -217,16 +248,19 @@ export function AnalyticsDashboard({
           className="template-pulse-analytics-results"
           direction="column"
           gap="3"
-          aria-busy={loading && !updatingExecutions}
+          aria-busy={updatingAnalytics}
           data-updating={
-            (showLoadingIndicator && !updatingExecutions) || undefined
+            (showLoadingIndicator && updatingAnalytics) || undefined
           }
         >
           <AnalyticsSummary metrics={metrics} personal={scope === 'mine'} />
           <Tabs
             selectedKey={view}
             onSelectionChange={key =>
-              onChange({ view: String(key) as DashboardSelection['view'] })
+              onChange({
+                view: String(key) as DashboardSelection['view'],
+                ...(draftSearch.current !== undefined && { search: draftSearch.current }),
+              })
             }
           >
             <TabList aria-label="Analytics breakdown">
@@ -246,6 +280,7 @@ export function AnalyticsDashboard({
                     search={search}
                     status={status}
                     onChange={onChange}
+                    onDraftChange={onDraftChange}
                   />
                   <Text
                     className="template-pulse-analytics-matching-count"
@@ -253,7 +288,7 @@ export function AnalyticsDashboard({
                     color="secondary"
                     role="status"
                     aria-atomic="true"
-                    aria-busy={loading || runs.loading}
+                    aria-busy={runsPending || runs.loading}
                     data-updating={
                       showLoadingIndicator || runs.loading || undefined
                     }
@@ -270,19 +305,19 @@ export function AnalyticsDashboard({
                         runCount(result.page.total)
                       ))}
                     {runs.loading && <span> · Loading runs…</span>}
-                    {showLoadingIndicator && updatingExecutions && (
+                    {showLoadingIndicator && !updatingAnalytics && (
                       <span className="template-pulse-analytics-search-status">
                         <span
                           className="template-pulse-analytics-spinner"
                           aria-hidden="true"
                         />
-                        {search ? 'Searching runs…' : 'Updating runs…'}
+                        {searchPending || search ? 'Searching runs…' : 'Updating runs…'}
                       </span>
                     )}
                   </Text>
                 </section>
                 {result.page.total === 0 &&
-                  !loading &&
+                  !runsPending &&
                   showRuns && (
                     <Alert
                       status="info"
