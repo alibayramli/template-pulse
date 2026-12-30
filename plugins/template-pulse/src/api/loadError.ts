@@ -59,18 +59,6 @@ export function getLoadError(cause: unknown, target: LoadTarget): LoadError {
       'Ask your administrator to check the Scaffolder task permissions or use recent run history for custom task rules.',
     );
 
-  if (/Too many history filter choices/i.test(message))
-    return guidance(
-      'Too many filter options',
-      'Choose a user to narrow the results. If this still fails, ask your administrator to check the history limit.',
-    );
-
-  if (/Too many analytics groups/i.test(message))
-    return guidance(
-      'Too many templates or users to summarize',
-      'Choose a shorter date range or filter by template or user. If you need all history, ask your administrator to check the history limit.',
-    );
-
   if (status === 413 || status === 414)
     return guidance(
       'Search is too large',

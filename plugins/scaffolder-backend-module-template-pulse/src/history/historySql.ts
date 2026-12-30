@@ -151,7 +151,7 @@ export function filterExecutionDetails(
 }
 
 /** Compute complete metrics and nearest-rank P95 in the database, independent of detail pagination. */
-export function metricsQuery(
+function metricsQuery(
   db: Knex,
   executions: Knex.QueryBuilder,
   postgres: boolean,
@@ -208,7 +208,7 @@ export function metricsQuery(
   return result;
 }
 
-export function mapMetrics(row: Record<string, unknown>): ExecutionMetrics {
+function mapMetrics(row: Record<string, unknown>): ExecutionMetrics {
   const count = (key: string) => Number(row[key] ?? 0);
   const completed = count('completed');
   const failed = count('failed');
@@ -243,6 +243,7 @@ export async function readSummaryAndRollups(
   // Materialize completion timings once for the three aggregations.
   const executions = executionProjection(db, filteredRuns, postgres, 'metrics');
   const metricSource = db.select('*').from('filtered_runs');
+  // PostgreSQL resolves bare NULLs in these subqueries as text before UNION ALL.
   const summaryQuery = metricsQuery(db, metricSource, postgres)
     .select(db.raw('MIN(created_at) AS oldest_at'))
     .select(db.raw("'summary' AS kind, NULL AS id, NULL AS name, MAX(created_at) AS last_run"));
@@ -288,14 +289,14 @@ export async function readDailyActivity(
   db: Knex,
   postgres: boolean,
   filteredRuns: Knex.QueryBuilder,
-  range: Pick<ExecutionQuery, 'from' | 'to'>,
+  range: Pick<ExecutionQuery, 'from' | 'to' | 'allTime'>,
   run: RunHistoryQuery,
 ): Promise<DailyActivity[]> {
   const date = postgres
     ? "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')"
     : 'substr(created_at, 1, 10)';
   const source = db.from(filteredRuns.as('filtered_runs'));
-  applyDateRange(source, 'created_at', postgres, range);
+  if (range.allTime) applyDateRange(source, 'created_at', postgres, range);
   const dailyRows = await run(source
     .select(db.raw(`${date} AS date`))
     .select(db.raw('COUNT(*) AS total'))

@@ -57,6 +57,10 @@ async function mapLimited<T, R>(
   return results;
 }
 
+function newestFirst(a: Execution, b: Execution) {
+  return Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id.localeCompare(a.id);
+}
+
 function taskMetadata(task: Task): Execution {
   return {
     id: task.id,
@@ -157,19 +161,19 @@ export class ServiceHistory implements ExecutionHistory {
       ? new Set(filterExecutions(others, query))
       : undefined;
     const rows = timedCompleted.concat(await addTimings(others, visible));
-    rows.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    const analytics = aggregateExecutions(rows.sort(newestFirst), query, maxTasks);
+    // Prefer the table's label, then fill in templates outside the current filters.
+    const templates = new Map(analytics.templates.map(({ id, name }) => [id, name]));
+    for (const row of metadata.sort(newestFirst)) {
+      if (!templates.has(row.templateRef)) templates.set(row.templateRef, row.templateName);
+    }
     const result: ExecutionAnalytics = {
       scope: query.scope,
-      ...aggregateExecutions(rows, query, maxTasks),
+      ...analytics,
       facets: {
-        templates: [
-          ...new Map(
-            metadata.map(row => [
-              row.templateRef,
-              { id: row.templateRef, name: row.templateName },
-            ]),
-          ).values(),
-        ].sort((a, b) => a.name.localeCompare(b.name)),
+        templates: [...templates]
+          .map(([id, name]) => ({ id, name }))
+          .sort((a, b) => a.name.localeCompare(b.name)),
         users: [
           ...new Set(
             metadata
@@ -184,7 +188,7 @@ export class ServiceHistory implements ExecutionHistory {
         scanned: metadata.length,
         sourceTotal,
         truncated: more,
-        oldestAt: metadata.map(row => row.createdAt).sort()[0],
+        oldestAt: metadata.at(-1)?.createdAt,
         generatedAt: new Date().toISOString(),
       },
     };

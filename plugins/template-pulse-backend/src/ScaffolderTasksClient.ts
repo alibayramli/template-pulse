@@ -28,7 +28,6 @@ async function readBody(
   let text = '';
   try {
     while (!signal.aborted) {
-      signal.throwIfAborted();
       const chunk = await reader.read();
       if (chunk.done) break;
       bytes += chunk.value.byteLength;

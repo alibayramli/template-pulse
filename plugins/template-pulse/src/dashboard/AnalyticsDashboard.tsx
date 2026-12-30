@@ -128,9 +128,7 @@ export function AnalyticsDashboard({
   const hasExecutionFilters = Boolean(search || status !== 'any');
   const metrics = result?.summary;
   const updateMessage = showLoadingIndicator
-    ? `Updating ${
-        updatingExecutions ? 'runs' : 'analytics'
-      }… Previous results shown.`
+    ? 'Updating analytics… Previous results shown.'
     : 'Previous results shown.';
   function summaryPanel(kind: 'template' | 'user') {
     if (!result) return null;

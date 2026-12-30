@@ -110,7 +110,9 @@ export function aggregateExecutions(
 
   const counts = new Map<string, DailyCounts>();
   for (const row of rows) {
-    const date = row.createdAt.slice(0, 10);
+    const createdAt = new Date(row.createdAt);
+    if (!Number.isFinite(createdAt.getTime())) continue;
+    const date = createdAt.toISOString().slice(0, 10);
     const day = counts.get(date) ?? { total: 0, completed: 0, failed: 0 };
     day.total += 1;
     if (row.status === 'completed') day.completed += 1;

@@ -43,7 +43,10 @@ export async function withHistoryDeadline<T>(
     if (!res.writableEnded)
       controller.abort(new ServiceUnavailableError('Analytics request cancelled'));
   };
-  req.once('aborted', onClose);
+  const onRequestClose = () => {
+    if (!req.complete) onClose();
+  };
+  req.once('close', onRequestClose);
   res.once('close', onClose);
   try {
     const result = await operation(controller.signal);
@@ -51,7 +54,7 @@ export async function withHistoryDeadline<T>(
     return result;
   } finally {
     clearTimeout(timer);
-    req.removeListener('aborted', onClose);
+    req.removeListener('close', onRequestClose);
     res.removeListener('close', onClose);
     controller.abort();
   }
