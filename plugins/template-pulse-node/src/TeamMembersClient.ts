@@ -47,26 +47,38 @@ export class TeamMembersClient {
     limit: number,
     signal?: AbortSignal,
   ) {
+    const pages = this.streamUserNames(search, credentials, signal, limit);
+    const first = await pages.next();
+    return first.value ?? new Map<string, string>();
+  }
+
+  async *streamUserNames(
+    search: string,
+    credentials: BackstageCredentials,
+    signal?: AbortSignal,
+    pageSize?: number,
+  ) {
     const { catalog, token } = await this.client(credentials, signal);
     const fields = ['metadata.name', 'metadata.title', 'spec.profile.displayName'];
-    const { items } = await catalog.queryEntities(
+    const pages = catalog.streamEntities(
       {
         filter: { kind: 'User' },
         fields: ['kind', 'metadata.namespace', ...fields],
         fullTextFilter: { term: search, fields },
-        limit,
-        totalItems: 'exclude',
+        pageSize,
       },
       { token },
     );
-    return new Map(
-      items.map(entity => [
-        stringifyEntityRef(entity),
-        (entity as UserEntity).spec?.profile?.displayName?.trim() ||
-          entity.metadata.title?.trim() ||
-          entity.metadata.name,
-      ]),
-    );
+    for await (const items of pages) {
+      yield new Map(
+        items.map(entity => [
+          stringifyEntityRef(entity),
+          (entity as UserEntity).spec?.profile?.displayName?.trim() ||
+            entity.metadata.title?.trim() ||
+            entity.metadata.name,
+        ]),
+      );
+    }
   }
 
   async getMembers(

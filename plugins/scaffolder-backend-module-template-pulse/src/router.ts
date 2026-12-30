@@ -5,6 +5,7 @@ import type {
 import { InputError, NotAllowedError } from '@backstage/errors';
 import { taskReadPermission } from '@backstage/plugin-scaffolder-common/alpha';
 import { AuthorizeResult } from '@backstage/plugin-permission-common';
+import type { ExecutionFacetPage } from '@abayramli/backstage-plugin-template-pulse-common';
 import {
   authorizeHistoryRequest,
   historyRoutes,
@@ -13,13 +14,12 @@ import {
 } from '@abayramli/backstage-plugin-template-pulse-node';
 import Router from 'express-promise-router';
 import type { DatabaseHistoryStore } from './history/historyStore';
-import { FILTER_OPTION_LIMIT } from './history/historySql';
 
 export function createRouter(options: {
   httpAuth: HttpAuthService;
   permissions: PermissionsService;
   historyStore: DatabaseHistoryStore;
-  teams: Pick<TeamMembersClient, 'getMembers' | 'searchUserNames'>;
+  teams: Pick<TeamMembersClient, 'getMembers' | 'streamUserNames'>;
 }) {
   const { httpAuth, permissions, historyStore } = options;
   const router = Router();
@@ -60,18 +60,31 @@ export function createRouter(options: {
           const historyQuery = teamMembers ? { ...query, teamMembers } : query;
           const caller = credentials.principal.userEntityRef;
           if (request.method === 'searchFacets') {
-            // Keep reference search available if the catalog is offline.
             const { facet: filter, search } = request;
-            const userNames = filter === 'user' && search
-              ? await options.teams.searchUserNames(search, credentials, FILTER_OPTION_LIMIT, signal)
-                  .catch(() => {
-                    signal.throwIfAborted();
-                    return undefined;
-                  })
-              : undefined;
-            return historyStore.searchFilterOptions(
-              historyQuery, caller, decision, { filter, search, userNames }, signal,
-            );
+            const findOptions = (userNames?: ReadonlyMap<string, string>) =>
+              historyStore.searchFilterOptions(
+                historyQuery, caller, decision, { filter, search, userNames }, signal,
+              );
+            if (filter !== 'user' || !search) return findOptions();
+
+            const pages = options.teams.streamUserNames(search, credentials, signal);
+            let matches: ExecutionFacetPage | undefined;
+            do {
+              const page = await pages.next().catch(() => {
+                // Reference search still works when the catalog is offline.
+                signal.throwIfAborted();
+                return undefined;
+              });
+              if (!page || page.done) return matches ?? findOptions();
+
+              // Carry only authorized matches into the next bounded SQL query.
+              const names = page.value;
+              for (const { id, name } of matches?.items ?? []) {
+                if (!names.has(id)) names.set(id, name);
+              }
+              matches = await findOptions(names);
+            } while (!matches.hasMore);
+            return matches;
           }
           return historyStore[request.method](
             historyQuery, caller, decision, Number(limit), signal,
