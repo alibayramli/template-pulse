@@ -14,6 +14,7 @@ import {
 } from '@backstage/ui';
 import {
   executionSortFields,
+  executionStatusLabel,
   type ExecutionSortField,
   type ExecutionSortDirection,
   type Execution,
@@ -29,11 +30,7 @@ import {
   pageLabel,
   runCount,
 } from './history';
-import {
-  tablePageSizes,
-  statusLabel,
-  type TableSettings,
-} from '../dashboardState';
+import { tablePageSizes, type TableSettings } from '../dashboardState';
 
 function usePageStart(offset: number | undefined) {
   const section = useRef<HTMLElement>(null);
@@ -289,7 +286,7 @@ export function SummaryTable({
             title="Timing includes successful runs only. 95% finished within this time."
           >
             <span title={formatDuration(row.p95Ms)}>
-              {row.p95Ms === undefined ? '—' : formatDuration(row.p95Ms)}
+              {formatDuration(row.p95Ms)}
             </span>
             <span className="template-pulse-analytics-secondary">
               {runCount(row.timedCompleted)}
@@ -410,7 +407,7 @@ export function RunsTable({
         <Cell>
           <span className="template-pulse-analytics-status" data-status={row.status}>
             <span aria-hidden="true" />
-            {statusLabel(row.status)}
+            {executionStatusLabel(row.status)}
           </span>
         </Cell>
       ),

@@ -1,6 +1,5 @@
 import { parseDate, today, type CalendarDate } from '@internationalized/date';
 import {
-  executionStatusLabel,
   executionStatusLabels,
   executionSortFields,
   type ExecutionAccess,
@@ -16,10 +15,6 @@ export const statusOptions = [
     label,
   })),
 ];
-
-export function statusLabel(status: string) {
-  return executionStatusLabel(status);
-}
 
 export type TableSettings = {
   column: string;

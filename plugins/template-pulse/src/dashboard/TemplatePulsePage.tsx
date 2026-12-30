@@ -99,7 +99,6 @@ export function TemplatePulsePage() {
           gap="3"
         >
           <ToggleButtonGroup
-            className="template-pulse-analytics-scope-controls"
             aria-label="Analytics scope"
             selectionMode="single"
             disallowEmptySelection

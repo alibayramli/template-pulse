@@ -10,7 +10,7 @@ import type { ExecutionFacetPage } from '@abayramli/backstage-plugin-template-pu
 import { InfoTooltip } from '../../components/InfoTooltip';
 import { entityName } from '../views/history';
 
-export function ClearIcon() {
+function ClearIcon() {
   return (
     <svg
       width="16"
@@ -47,7 +47,7 @@ export function ResetIcon() {
   );
 }
 
-export type EntityFilterOption = {
+type EntityFilterOption = {
   id: string;
   label: string;
   description?: string;
