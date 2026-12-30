@@ -20,8 +20,9 @@ Works with SQLite and PostgreSQL without changing Scaffolder's tables. Supports 
 
 ## Using history
 
-- Filters show 100 template or user choices at a time. Type to find more.
+- The template and user filters each start with up to 100 choices. Type a name or reference to find more.
 - Totals cover all matching runs. Template and user lists show up to 10,000 entries each by default (`templatePulse.maxHistoryRows`).
-- **Load more** pages expire after two minutes. Reload if asked. Narrow searches above 50,000 runs to load more pages.
-- SQLite also limits searches to 50,000 runs. For large or busy searches, narrow the dates or filters and try again.
-- If you run multiple backend servers, give Scaffolder a shared Backstage cache so **Load more** works across servers.
+- Use the arrows below the **Runs** table to change pages. The server saves the run order for up to two minutes. If the list expires, select **Reload this view**.
+- If more than 50,000 runs match, narrow the filters to page beyond the first batch.
+- SQLite applies its 50,000-run limit before the run search and status filters. Narrow the date range or select a template if you reach the limit.
+- If you run multiple Scaffolder servers, configure a shared Backstage cache so any server can load the next page.

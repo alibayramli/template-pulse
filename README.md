@@ -78,9 +78,9 @@ Restart your app and backend, sign in, run a template, then open **/template-pul
 
 Users granted `template-pulse.read-all` can also select **Organization**. Team filters use catalog groups and their current direct members.
 
-Search, status, and sorting change only the run list. Use **Copy link** to share your filters. Inputs, secrets, outputs, and raw logs are not shown.
+On the **Runs** tab, search, status, and sorting affect only the run list. Use **Copy link** to share your filters. Inputs, secrets, outputs, and raw logs are not shown.
 
-Register the optional database history module to enable **All history** and searchable filters. The module guide covers limits and setup for multiple backend servers. [Database history module](plugins/scaffolder-backend-module-template-pulse/README.md)
+Register the optional [database history module](plugins/scaffolder-backend-module-template-pulse/README.md) to enable **All history** and find templates and users beyond the default 200-run limit. The module guide covers limits and setup for multiple backend servers.
 
 Update all Template Pulse packages together, including the optional history module.
 

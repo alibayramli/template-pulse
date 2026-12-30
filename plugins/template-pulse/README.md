@@ -20,6 +20,6 @@ createApp({ features: [/* existing features, */ templatePulse] });
 
 Follow the [installation guide](https://github.com/alibayramli/template-pulse#add-to-backstage) to add the backend and choose who can view runs.
 
-Update all Template Pulse packages together. For older saved runs and searchable filters, add the [database history module](https://github.com/alibayramli/template-pulse/tree/main/plugins/scaffolder-backend-module-template-pulse).
+Update all Template Pulse packages together. To search all runs still stored by Scaffolder, add the [database history module](https://github.com/alibayramli/template-pulse/tree/main/plugins/scaffolder-backend-module-template-pulse).
 
 [Live demo](https://alibayramli.github.io/template-pulse-demo/)
