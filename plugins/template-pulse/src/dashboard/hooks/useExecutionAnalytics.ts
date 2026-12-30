@@ -8,8 +8,6 @@ import { executionsApiRef } from '../../api/ExecutionsApi';
 import type { DashboardSelection } from '../dashboardState';
 import { getLoadError, type LoadError } from '../../api/loadError';
 
-const LOADING_INDICATOR_DELAY_MS = 200;
-
 export function useExecutionAnalytics(
   selection: DashboardSelection,
   revision: number,
@@ -44,7 +42,6 @@ export function useExecutionAnalytics(
   const [error, setError] = useState<LoadError>();
   const [loading, setLoading] = useState(true);
   const [updatingExecutions, setUpdatingExecutions] = useState(false);
-  const [showLoadingIndicator, setShowLoadingIndicator] = useState(false);
   const from = `${range.start}T00:00:00.000Z`;
   const to = `${range.end.add({ days: 1 })}T00:00:00.000Z`;
   const analyticsQuery = useMemo<ExecutionQuery>(
@@ -81,7 +78,6 @@ export function useExecutionAnalytics(
     setUpdatingExecutions(executionsOnly);
     setError(undefined);
     setLoading(true);
-    setShowLoadingIndicator(false);
     const { signal } = controller;
     async function load() {
       if (executionsOnly && api.getExecutions) {
@@ -99,10 +95,6 @@ export function useExecutionAnalytics(
       setFilterOptions(data.facets);
     }
 
-    const indicatorTimer = setTimeout(
-      () => setShowLoadingIndicator(true),
-      LOADING_INDICATOR_DELAY_MS,
-    );
     load()
       .catch(cause => {
         if (signal.aborted) return;
@@ -114,16 +106,9 @@ export function useExecutionAnalytics(
         setError(getLoadError(cause, executionsOnly ? 'executions' : 'analytics'));
       })
       .finally(() => {
-        clearTimeout(indicatorTimer);
-        if (!signal.aborted) {
-          setLoading(false);
-          setShowLoadingIndicator(false);
-        }
+        if (!signal.aborted) setLoading(false);
       });
-    return () => {
-      clearTimeout(indicatorTimer);
-      controller.abort();
-    };
+    return () => controller.abort();
   }, [api, analyticsQuery, query, revision]);
 
   const { loadTemplates, loadUsers } = useMemo(() => {
@@ -141,8 +126,7 @@ export function useExecutionAnalytics(
     loadTemplates,
     loadUsers,
     error,
-    loading,
+    loading: loading || (!error && resultState?.query !== query),
     updatingExecutions,
-    showLoadingIndicator,
   };
 }
