@@ -243,11 +243,12 @@ export async function readSummaryAndRollups(
   // Materialize completion timings once for the three aggregations.
   const executions = executionProjection(db, filteredRuns, postgres, 'metrics');
   const metricSource = db.select('*').from('filtered_runs');
+  // PostgreSQL resolves bare NULLs in these subqueries as text before UNION ALL.
   const summaryQuery = metricsQuery(db, metricSource, postgres)
     .select(db.raw('MIN(created_at) AS oldest_at'))
-    .select(db.raw("'summary' AS kind, NULL AS id, NULL AS name, NULL AS last_run"));
+    .select(db.raw("'summary' AS kind, NULL AS id, NULL AS name, MAX(created_at) AS last_run"));
   const groupedMetrics = (kind: 'template' | 'user') => metricsQuery(db, metricSource, postgres, kind)
-    .select(db.raw('NULL AS oldest_at'))
+    .select(db.raw('MIN(created_at) AS oldest_at'))
     .select(db.raw('? AS kind', [kind]))
     .orderBy('total', 'desc').orderBy('id').limit(maxHistoryRows + 1);
   const metricColumns = [
