@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApi, useAppSearchParams } from '@backstage/frontend-plugin-api';
 import {
   Alert,
+  Button,
   ButtonIcon,
   Container,
   Flex,
@@ -31,6 +32,8 @@ export function TemplatePulsePage() {
   const [error, setError] = useState<LoadError>();
   const [revision, setRevision] = useState(0);
   const [shareMessage, setShareMessage] = useState('');
+  // Let Copy link and tab navigation use the draft without rerendering on each key.
+  const draftSearch = useRef<string>();
   useEffect(() => {
     if (!shareMessage) return undefined;
     const timer = setTimeout(() => setShareMessage(''), 3000);
@@ -66,11 +69,41 @@ export function TemplatePulsePage() {
       });
     return () => controller.abort();
   }, [api, revision]);
+  if (
+    params.get('scope') === 'all' &&
+    access?.canReadOwn &&
+    !access.canReadAll
+  ) {
+    return (
+      <Container className="template-pulse-analytics-page" py="3">
+        <Alert
+          status="warning"
+          title="This link requires access to organization analytics"
+          description="You can only view your own runs."
+          customActions={
+            <Button
+              size="small"
+              variant="secondary"
+              onPress={() => onChange({ scope: 'mine' }, true)}
+            >
+              Open my analytics
+            </Button>
+          }
+        />
+      </Container>
+    );
+  }
   const allowed =
     access &&
     (selection.scope === 'all' ? access.canReadAll : access.canReadOwn);
   const copyLink = async () => {
-    const next = writeSelection(params, selection);
+    const draft = draftSearch.current;
+    const next = writeSelection(
+      params,
+      draft === undefined
+        ? selection
+        : updateSelection(selection, { search: draft }),
+    );
     const url = new URL(window.location.href);
     url.search = next.toString();
     setParams(next, { replace: true });
@@ -203,6 +236,7 @@ export function TemplatePulsePage() {
           <AnalyticsDashboard
             key={selection.scope}
             selection={selection}
+            draftSearch={draftSearch}
             onChange={onChange}
             revision={revision}
             onRetry={() => setRevision(current => current + 1)}

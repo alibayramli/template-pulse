@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState, type MutableRefObject } from 'react';
 import {
   Alert,
   Button,
@@ -60,12 +60,14 @@ function LoadFailure({
 
 export function AnalyticsDashboard({
   selection,
+  draftSearch,
   onChange,
   revision,
   canSearchHistory,
   onRetry,
 }: {
   selection: DashboardSelection;
+  draftSearch: MutableRefObject<string | undefined>;
   onChange: ChangeSelection;
   revision: number;
   canSearchHistory: boolean;
@@ -73,13 +75,11 @@ export function AnalyticsDashboard({
 }) {
   const { scope, status, search, view, sortBy, sortDirection } =
     selection;
-  // Keep the draft available to tab navigation without rendering the table on every key.
-  const draftSearch = useRef<string>();
   const [searchPending, setSearchPending] = useState(false);
   const onDraftChange = useCallback((draft?: string) => {
     draftSearch.current = draft;
     setSearchPending(draft !== undefined);
-  }, []);
+  }, [draftSearch]);
   const {
     result,
     runQuery,

@@ -57,7 +57,9 @@ function TeamFilter({
           : undefined
       }
       value={value}
-      onChange={team => onChange({ team, user: 'any' })}
+      onChange={team =>
+        onChange(team === 'any' ? { team } : { team, user: 'any' })
+      }
       options={options}
       loadOptions={loadTeams}
       loadOnOpen
