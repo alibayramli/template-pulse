@@ -10,8 +10,8 @@ import {
   executionsReadAllPermission,
   executionsReadPermission,
   executionSortFields,
+  executionStatusLabels,
   type ExecutionQuery,
-  type ExecutionSortField,
   type ExecutionFacet,
 } from '@abayramli/backstage-plugin-template-pulse-common';
 
@@ -26,12 +26,8 @@ export function parseExecutionQuery(
       throw new InputError(`Invalid ${key}`);
     return input;
   }
-  const scope = value('scope') ?? 'mine';
-  if (scope !== 'mine' && scope !== 'all')
-    throw new InputError('scope must be mine or all');
-  const from = value('from');
-  const to = value('to');
-  for (const date of [from, to]) {
+  function midnight(key: 'from' | 'to') {
+    const date = value(key);
     if (
       !date ||
       !/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/.test(date) ||
@@ -40,15 +36,18 @@ export function parseExecutionQuery(
     ) {
       throw new InputError('from and to must be UTC midnight timestamps');
     }
+    return date;
   }
-  const length = Date.parse(to!) - Date.parse(from!);
+  const scope = value('scope') ?? 'mine';
+  if (scope !== 'mine' && scope !== 'all')
+    throw new InputError('scope must be mine or all');
+  const from = midnight('from');
+  const to = midnight('to');
+  const length = Date.parse(to) - Date.parse(from);
   if (length <= 0 || length > 366 * 86_400_000)
     throw new InputError('Date range must be between 1 and 366 days');
   const status = value('status');
-  if (
-    status &&
-    !['open', 'processing', 'completed', 'failed', 'cancelled'].includes(status)
-  )
+  if (status && !Object.hasOwn(executionStatusLabels, status))
     throw new InputError('Invalid status');
   const allTime = value('allTime');
   if (allTime !== undefined && allTime !== 'true' && allTime !== 'false')
@@ -64,15 +63,11 @@ export function parseExecutionQuery(
     throw new InputError('Invalid history cursor');
   if (cursor && Number(offset ?? 0) !== 0)
     throw new InputError('History cursor cannot be combined with an offset');
-  const sortBy = value('sortBy');
-  if (sortBy && !executionSortFields.includes(sortBy as ExecutionSortField))
-    throw new InputError('Invalid sortBy');
-  const sortDirection = value('sortDirection');
-  if (
-    sortDirection &&
-    sortDirection !== 'ascending' &&
-    sortDirection !== 'descending'
-  )
+  const field = value('sortBy') ?? 'createdAt';
+  const sortBy = executionSortFields.find(key => key === field);
+  if (!sortBy) throw new InputError('Invalid sortBy');
+  const sortDirection = value('sortDirection') ?? 'descending';
+  if (sortDirection !== 'ascending' && sortDirection !== 'descending')
     throw new InputError('Invalid sortDirection');
   let teamRef = value('teamRef');
   if (teamRef) {
@@ -86,8 +81,8 @@ export function parseExecutionQuery(
   }
   return {
     scope,
-    from: from!,
-    to: to!,
+    from,
+    to,
     templateRef: value('templateRef'),
     userRef: value('userRef'),
     teamRef,
@@ -96,8 +91,8 @@ export function parseExecutionQuery(
     allTime: allTime === 'true',
     offset: Number(offset ?? 0),
     ...(cursor ? { cursor } : {}),
-    sortBy: (sortBy as ExecutionSortField | undefined) ?? 'createdAt',
-    sortDirection: sortDirection === 'ascending' ? 'ascending' : 'descending',
+    sortBy,
+    sortDirection,
   };
 }
 

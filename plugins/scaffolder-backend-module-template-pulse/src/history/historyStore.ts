@@ -24,11 +24,18 @@ import {
 } from './historySql';
 import { executionSources, type HistoryQuery } from './historySources';
 import { HistoryWorkload, type RunHistoryQuery } from './historyWorkload';
-import { HistorySnapshots, MAX_SNAPSHOT_IDS, snapshotBinding } from './historySnapshots';
+import {
+  HistorySnapshots,
+  MAX_SNAPSHOT_IDS,
+  snapshotBinding,
+  type SnapshotPage,
+} from './historySnapshots';
+
+type HistoryDatabase = { db: Knex; postgres: boolean };
 
 /** Read-only adapter for the standard Scaffolder SQL task store. */
 export class DatabaseHistoryStore {
-  private database?: Promise<Knex>;
+  private database?: Promise<HistoryDatabase>;
   private readonly workload = new HistoryWorkload();
   private readonly snapshots: HistorySnapshots;
 
@@ -54,7 +61,7 @@ export class DatabaseHistoryStore {
     await this.getDatabase();
   }
 
-  private getDatabase(): Promise<Knex> {
+  private getDatabase(): Promise<HistoryDatabase> {
     this.database ??= this.validateDatabase().catch(error => {
       this.database = undefined;
       throw error;
@@ -62,14 +69,11 @@ export class DatabaseHistoryStore {
     return this.database;
   }
 
-  private async validateDatabase(): Promise<Knex> {
+  private async validateDatabase(): Promise<HistoryDatabase> {
     const db = await this.getClient();
     const client = db.client.config.client;
-    if (
-      !['pg', 'postgres', 'postgresql', 'better-sqlite3', 'sqlite3'].includes(
-        client,
-      )
-    ) {
+    const postgres = ['pg', 'postgres', 'postgresql'].includes(client);
+    if (!postgres && !['better-sqlite3', 'sqlite3'].includes(client)) {
       throw new Error(
         'Database history supports PostgreSQL and SQLite Scaffolder task stores.',
       );
@@ -91,7 +95,7 @@ export class DatabaseHistoryStore {
         'The Scaffolder task store schema is incompatible with database history. Check that Scaffolder migrations have completed and use service history for custom task stores.',
       );
     }
-    return db;
+    return { db, postgres };
   }
 
   async search(
@@ -105,18 +109,17 @@ export class DatabaseHistoryStore {
     signal?.throwIfAborted();
     const binding = snapshotBinding(query, callerRef, decision, limit);
     const snapshot = query.cursor
-      ? await this.snapshots.read(query.cursor, binding)
+      ? await this.snapshots.readPage(query.cursor, binding, limit)
       : undefined;
-    const db = await this.getDatabase();
-    const postgres = this.isPostgres(db);
+    const { db, postgres } = await this.getDatabase();
     const result = await this.workload.run(
       db,
       postgres,
       signal,
       (transaction, run) => this.searchDatabase(transaction, postgres, query, callerRef, decision, limit, run, snapshot),
     );
-    await this.setNextCursor(
-      result.analytics.page, result.snapshotIds, binding, callerRef, snapshot?.id,
+    await this.snapshots.setNextCursor(
+      result.analytics.page, result.snapshotIds, binding, callerRef,
     );
     return result.analytics;
   }
@@ -132,8 +135,7 @@ export class DatabaseHistoryStore {
     if (query.cursor || query.offset)
       throw new InputError('Run search starts on the first page.');
     signal?.throwIfAborted();
-    const db = await this.getDatabase();
-    const postgres = this.isPostgres(db);
+    const { db, postgres } = await this.getDatabase();
     const { items, page, snapshotIds } = await this.workload.run(
       db, postgres, signal, async (transaction, run) => {
         const sources = executionSources(transaction, postgres, query, callerRef, decision);
@@ -142,7 +144,7 @@ export class DatabaseHistoryStore {
       },
     );
     const binding = snapshotBinding(query, callerRef, decision, limit);
-    await this.setNextCursor(page, snapshotIds, binding, callerRef);
+    await this.snapshots.setNextCursor(page, snapshotIds, binding, callerRef);
     return { items, page };
   }
 
@@ -157,21 +159,12 @@ export class DatabaseHistoryStore {
     if (!query.cursor) throw new InputError('A history cursor is required.');
     signal?.throwIfAborted();
     const binding = snapshotBinding(query, callerRef, decision, limit);
-    const { id, ids, offset } = await this.snapshots.read(query.cursor, binding);
-    const db = await this.getDatabase();
-    const postgres = this.isPostgres(db);
-    const nextOffset = offset + limit;
+    const { ids, page } = await this.snapshots.readPage(query.cursor, binding, limit);
+    const { db, postgres } = await this.getDatabase();
     const items = await this.workload.run(db, postgres, signal, (transaction, run) => {
       const { pageMetadata } = executionSources(transaction, postgres, query, callerRef, decision);
-      return this.readPageItems(transaction, postgres, pageMetadata, ids.slice(offset, nextOffset), query, run);
+      return this.readPageItems(transaction, postgres, pageMetadata, ids, query, run);
     });
-    const page: ExecutionAnalytics['page'] = {
-      offset,
-      limit,
-      total: ids.length,
-      hasMore: nextOffset < ids.length,
-    };
-    if (page.hasMore) page.nextCursor = `${id}.${nextOffset}`;
     return { items, page };
   }
 
@@ -193,10 +186,6 @@ export class DatabaseHistoryStore {
     }
   }
 
-  private isPostgres(db: Knex) {
-    return ['pg', 'postgres', 'postgresql'].includes(db.client.config.client);
-  }
-
   private async guardSqliteRows(db: Knex, source: Knex.QueryBuilder, run: RunHistoryQuery) {
     // Native synchronous SQLite statements cannot be interrupted by a timer.
     // Check a bounded set of IDs before timing projections or filter queries.
@@ -214,8 +203,7 @@ export class DatabaseHistoryStore {
     signal?: AbortSignal,
   ): Promise<ExecutionFacetPage> {
     this.validateAccess(query, decision);
-    const db = await this.getDatabase();
-    const postgres = this.isPostgres(db);
+    const { db, postgres } = await this.getDatabase();
     return this.workload.run(db, postgres, signal, (transaction, run) =>
       this.readFilterOptions(transaction, postgres, query, callerRef, decision, run, options),
     );
@@ -273,21 +261,6 @@ export class DatabaseHistoryStore {
     }));
   }
 
-  private async setNextCursor(
-    page: ExecutionAnalytics['page'],
-    snapshotIds: string[] | undefined,
-    binding: string,
-    callerRef: string,
-    snapshotId?: string,
-  ) {
-    if (!page.hasMore) return;
-    const id = snapshotId ?? (
-      snapshotIds && await this.snapshots.create(snapshotIds, binding, callerRef)
-    );
-    if (id) page.nextCursor = `${id}.${page.offset + page.limit}`;
-    else page.continuationUnavailable = true;
-  }
-
   private async readMatchingPage(
     db: Knex,
     postgres: boolean,
@@ -295,40 +268,41 @@ export class DatabaseHistoryStore {
     query: HistoryQuery,
     limit: number,
     run: RunHistoryQuery,
-    snapshot?: { ids: string[]; offset: number },
+    snapshot?: SnapshotPage,
     summaryTotal?: number,
   ) {
+    if (snapshot) {
+      const items = await this.readPageItems(
+        db, postgres, sources.pageMetadata, snapshot.ids, query, run,
+      );
+      return { items, page: snapshot.page };
+    }
     const details = filterExecutionDetails(
       db.from(sources.filteredRuns.clone().as('filtered_runs')), query,
     );
-    const offset = snapshot?.offset ?? query.offset ?? 0;
-    const knownTotal = snapshot?.ids.length ??
-      (query.status || query.query ? undefined : summaryTotal);
+    const offset = query.offset ?? 0;
+    const knownTotal = query.status || query.query ? undefined : summaryTotal;
     const total = knownTotal ?? Number(
       (await run(details.clone().count({ total: '*' }).first()))?.total ?? 0,
     );
     const page: ExecutionAnalytics['page'] = {
       offset, limit, total, hasMore: offset + limit < total,
     };
+    // Only elapsed sorting needs completion events for every matching execution.
+    let sortableDetails = details;
+    if (query.sortBy === 'durationMs') {
+      const executions = executionProjection(db, sources.filteredRuns, postgres);
+      sortableDetails = filterExecutionDetails(db.from(executions.as('filtered_runs')), query);
+    }
+    const orderedIds = orderExecutionDetails(sortableDetails.select('id'), query);
     let snapshotIds: string[] | undefined;
     let ids: string[] | Knex.QueryBuilder;
-    if (snapshot) {
-      ids = snapshot.ids.slice(offset, offset + limit);
+    if (page.hasMore && total <= MAX_SNAPSHOT_IDS) {
+      const rows: { id: string }[] = await run(orderedIds.limit(MAX_SNAPSHOT_IDS));
+      snapshotIds = rows.map(row => row.id);
+      ids = snapshotIds.slice(offset, offset + limit);
     } else {
-      // Only elapsed sorting needs completion events for every matching execution.
-      let sortableDetails = details;
-      if (query.sortBy === 'durationMs') {
-        const executions = executionProjection(db, sources.filteredRuns, postgres);
-        sortableDetails = filterExecutionDetails(db.from(executions.as('filtered_runs')), query);
-      }
-      const orderedIds = orderExecutionDetails(sortableDetails.select('id'), query);
-      if (page.hasMore && total <= MAX_SNAPSHOT_IDS) {
-        const rows: { id: string }[] = await run(orderedIds.limit(MAX_SNAPSHOT_IDS));
-        snapshotIds = rows.map(row => row.id);
-        ids = snapshotIds.slice(offset, offset + limit);
-      } else {
-        ids = orderedIds.limit(limit).offset(offset);
-      }
+      ids = orderedIds.limit(limit).offset(offset);
     }
     const items = await this.readPageItems(db, postgres, sources.pageMetadata, ids, query, run);
     return { items, page, snapshotIds };
@@ -342,7 +316,7 @@ export class DatabaseHistoryStore {
     decision: QueryPermissionResponse,
     limit: number,
     run: RunHistoryQuery,
-    snapshot?: { id: string; ids: string[]; offset: number },
+    snapshot?: SnapshotPage,
   ): Promise<{ analytics: ExecutionAnalytics; snapshotIds?: string[] }> {
     // A transaction has one connection; execute its statements sequentially.
     const sources = executionSources(db, postgres, query, callerRef, decision);

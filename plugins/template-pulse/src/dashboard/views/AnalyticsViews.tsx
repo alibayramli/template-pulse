@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { useRouteRef } from '@backstage/frontend-plugin-api';
 import { parseEntityRef } from '@backstage/catalog-model';
 import {
@@ -49,15 +49,13 @@ function usePageStart(offset: number | undefined) {
   return section;
 }
 
-function EntityLink({
-  entityRef,
-  kind,
-  label,
-}: {
+type EntityLinkProps = {
   entityRef?: string;
   kind: 'template' | 'user';
   label?: string;
-}) {
+};
+
+function EntityLink({ entityRef, kind, label }: EntityLinkProps) {
   const entityRoute = useRouteRef(entityRouteRef);
   let href: string | undefined;
   if (entityRoute && entityRef && entityRef !== 'unknown') {
@@ -83,21 +81,11 @@ function EntityLink({
 }
 
 // Table renderers must return a Cell directly for the accessible collection.
-function entityCell({
-  entityRef,
-  kind,
-  label,
-}: {
-  entityRef?: string;
-  kind: 'template' | 'user';
-  label?: string;
-}) {
+function entityCell(props: EntityLinkProps) {
   return (
     <Cell>
-      <div className="template-pulse-analytics-entity">
-        <div className="template-pulse-analytics-entity-name">
-          <EntityLink entityRef={entityRef} kind={kind} label={label} />
-        </div>
+      <div className="template-pulse-analytics-entity-name">
+        <EntityLink {...props} />
       </div>
     </Cell>
   );
@@ -180,17 +168,17 @@ export function SummaryTable({
   selection,
   onChange,
   onSelect,
-  isStale = false,
+  isStale,
 }: {
   rows: ExecutionRollup[];
   offset: number;
   total: number;
   kind: 'template' | 'user';
-  personal?: boolean;
+  personal: boolean;
   selection: TableSettings;
   onChange: (selection: TableSettings) => void;
   onSelect: (id: string) => void;
-  isStale?: boolean;
+  isStale: boolean;
 }) {
   const columns: ColumnConfig<ExecutionRollup>[] = [
     {
@@ -354,15 +342,15 @@ export function RunsTable({
   rows,
   pagination,
   userNames,
-  isStale = false,
+  isStale,
   sortBy,
   sortDirection,
   onSortChange,
 }: {
   rows: Execution[];
   pagination: PagePagination;
-  userNames?: Record<string, string>;
-  isStale?: boolean;
+  userNames: Record<string, string>;
+  isStale: boolean;
   sortBy: ExecutionSortField;
   sortDirection: ExecutionSortDirection;
   onSortChange: (sort: {
@@ -372,17 +360,7 @@ export function RunsTable({
 }) {
   const taskLink = useRouteRef(taskRouteRef);
   const section = usePageStart(pagination.offset);
-  const data = useMemo(
-    () =>
-      rows.map(row => ({
-        ...row,
-        userName:
-          (row.userRef && userNames?.[row.userRef]) ||
-          entityName(row.userRef, 'user'),
-      })),
-    [rows, userNames],
-  );
-  const columns: ColumnConfig<(typeof data)[number]>[] = [
+  const columns: ColumnConfig<Execution>[] = [
     {
       id: 'templateName',
       label: 'Template',
@@ -422,7 +400,7 @@ export function RunsTable({
         entityCell({
           entityRef: row.userRef,
           kind: 'user',
-          label: row.userName,
+          label: (row.userRef && userNames[row.userRef]) || undefined,
         }),
     },
     {
@@ -474,7 +452,7 @@ export function RunsTable({
       <Table
         className="template-pulse-analytics-table template-pulse-analytics-runs-table"
         columnConfig={columns}
-        data={data}
+        data={rows}
         pagination={pagination}
         sort={{
           descriptor: { column: sortBy, direction: sortDirection },

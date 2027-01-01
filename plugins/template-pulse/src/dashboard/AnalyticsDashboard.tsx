@@ -3,32 +3,25 @@ import {
   Alert,
   Button,
   Flex,
-  SearchField,
   Tab,
   TabList,
   TabPanel,
   Tabs,
   Text,
-  Tooltip,
-  TooltipTrigger,
 } from '@backstage/ui';
+import type { LoadError } from '../api/loadError';
 import { ActivityChart } from './views/ActivityChart';
 import { SummaryTable, RunsTable } from './views/AnalyticsViews';
 import { AnalyticsSkeleton, AnalyticsSummary } from './views/AnalyticsSummary';
 import { DashboardFilters } from './filters/DashboardFilters';
+import { RunFilters } from './filters/RunFilters';
 import { HistoryCoverage } from './views/HistoryCoverage';
 import { formatCount, runCount } from './views/history';
-import {
-  statusOptions,
-  type DashboardSelection,
-  type ChangeSelection,
-} from './dashboardState';
-import { EntityFilterSelect, ResetIcon } from './filters/FilterControls';
+import type { DashboardSelection, ChangeSelection } from './dashboardState';
 import { useExecutionAnalytics } from './hooks/useExecutionAnalytics';
 import { useRunPagination } from './hooks/useRunPagination';
 import { useDashboardRows } from './hooks/useDashboardRows';
 
-const SEARCH_DEBOUNCE_MS = 600;
 const LOADING_INDICATOR_DELAY_MS = 200;
 
 function useLoadingIndicator(busy: boolean) {
@@ -44,66 +37,24 @@ function useLoadingIndicator(busy: boolean) {
   return busy && visible;
 }
 
-function RunFilters({
-  search,
-  status,
-  onChange,
-  onDraftChange,
+function LoadFailure({
+  error,
+  onRetry,
+  disabled,
 }: {
-  search: string;
-  status: string;
-  onChange: ChangeSelection;
-  onDraftChange: (draft?: string) => void;
+  error: LoadError;
+  onRetry: () => void;
+  disabled?: boolean;
 }) {
-  const [draftSearch, setDraftSearch] = useState(search);
-  useEffect(() => setDraftSearch(search), [search]);
-  useEffect(() => {
-    if (draftSearch === search) return undefined;
-    if (draftSearch.trim() !== search.trim()) onDraftChange(draftSearch);
-    const timer = setTimeout(
-      () => onChange({ search: draftSearch }, true),
-      SEARCH_DEBOUNCE_MS,
-    );
-    return () => {
-      clearTimeout(timer);
-      onDraftChange(undefined);
-    };
-  }, [draftSearch, search, onChange, onDraftChange]);
-  const canReset = Boolean(draftSearch || search || status !== 'any');
-
   return (
-    <div className="template-pulse-analytics-execution-filters">
-      <SearchField
-        label="Search runs"
-        placeholder="Template, user or task ID"
-        size="small"
-        maxLength={200}
-        value={draftSearch}
-        onChange={setDraftSearch}
-      />
-      <EntityFilterSelect
-        label="Status"
-        value={status}
-        options={statusOptions}
-        onChange={value => onChange({ status: value })}
-      />
-      <TooltipTrigger delay={200} isDisabled={!canReset}>
-        <Button
-          size="small"
-          variant="tertiary"
-          iconStart={<ResetIcon />}
-          aria-label="Clear run filters"
-          isDisabled={!canReset}
-          onPress={() => {
-            setDraftSearch('');
-            onChange({ search: '', status: 'any' });
-          }}
-        >
-          Clear run filters
+    <Flex direction="column" gap="2">
+      <Alert status="danger" title={error.title} description={error.description} />
+      {error.retryable && (
+        <Button variant="secondary" isDisabled={disabled} onPress={onRetry}>
+          {error.target === 'pagination' ? 'Retry loading runs' : 'Reload this view'}
         </Button>
-        <Tooltip>Clear search and status for this list.</Tooltip>
-      </TooltipTrigger>
-    </div>
+      )}
+    </Flex>
   );
 }
 
@@ -203,22 +154,11 @@ export function AnalyticsDashboard({
         userNames={userNames}
       />
       {analyticsError && (
-        <Flex direction="column" gap="2">
-          <Alert
-            status="danger"
-            title={analyticsError.title}
-            description={analyticsError.description}
-          />
-          {analyticsError.retryable && (
-            <Button
-              variant="secondary"
-              isDisabled={loading || runs.loading}
-              onPress={onRetry}
-            >
-              Reload this view
-            </Button>
-          )}
-        </Flex>
+        <LoadFailure
+          error={analyticsError}
+          onRetry={onRetry}
+          disabled={loading || runs.loading}
+        />
       )}
       {updatingAnalytics && (
         <div
@@ -337,21 +277,10 @@ export function AnalyticsDashboard({
                       onSortChange={onChange}
                     />
                     {runs.error && (
-                      <Flex direction="column" gap="2">
-                        <Alert
-                          status="danger"
-                          title={runs.error.title}
-                          description={runs.error.description}
-                        />
-                        {runs.error.retryable && (
-                          <Button
-                            variant="secondary"
-                            onPress={runs.error.target === 'pagination' ? runs.retry : onRetry}
-                          >
-                            {runs.error.target === 'pagination' ? 'Retry loading runs' : 'Reload this view'}
-                          </Button>
-                        )}
-                      </Flex>
+                      <LoadFailure
+                        error={runs.error}
+                        onRetry={runs.error.target === 'pagination' ? runs.retry : onRetry}
+                      />
                     )}
                     {runs.continuationUnavailable && (
                       <Text variant="body-small" color="secondary" role="status">

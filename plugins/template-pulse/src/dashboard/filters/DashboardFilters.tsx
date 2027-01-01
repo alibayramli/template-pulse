@@ -27,6 +27,8 @@ import {
   type EntityFilterSearch,
 } from './FilterControls';
 
+const datePresets = [7, 30, 90];
+
 function TeamFilter({
   value,
   onChange,
@@ -92,8 +94,8 @@ export function DashboardFilters({
     setRangeWarning(undefined);
   }, [rangeStart, rangeEnd, allHistory]);
   const selectedPreset = allHistory
-    ? undefined
-    : [7, 30, 90].find(days => {
+    ? 'all'
+    : datePresets.find(days => {
         const preset = recentRange(days);
         return (
           range.start.compare(preset.start) === 0 &&
@@ -122,17 +124,26 @@ export function DashboardFilters({
     }))
     .sort((a, b) => a.label.localeCompare(b.label));
   const canResetDashboard = Boolean(
-    allHistory ||
-      selectedPreset !== 30 ||
+    selectedPreset !== 30 ||
       template !== 'any' ||
       user !== 'any' ||
       team !== 'any' ||
       rangeWarning,
   );
-  const datePresetKeys: string[] = [];
-  if (allHistory) datePresetKeys.push('all');
-  else if (selectedPreset && !rangeWarning)
-    datePresetKeys.push(String(selectedPreset));
+
+  function applyPreset(
+    preset: number | 'all',
+    filters?: Pick<DashboardSelection, 'template' | 'user' | 'team'>,
+  ) {
+    const nextRange = recentRange(preset === 'all' ? 30 : preset);
+    setDraftRange(nextRange);
+    setRangeWarning(undefined);
+    onChange({
+      allHistory: preset === 'all',
+      range: nextRange,
+      ...filters,
+    });
+  }
 
   return (
     <Card className="template-pulse-analytics-filters">
@@ -147,20 +158,16 @@ export function DashboardFilters({
               aria-label="Date shortcuts"
               selectionMode="single"
               disallowEmptySelection
-              selectedKeys={datePresetKeys}
+              selectedKeys={
+                selectedPreset && !rangeWarning ? [String(selectedPreset)] : []
+              }
               onSelectionChange={keys => {
                 const preset = [...keys][0];
-                if (preset === undefined) return;
-                const days = preset === 'all' ? 30 : Number(preset);
-                setDraftRange(recentRange(days));
-                setRangeWarning(undefined);
-                onChange({
-                  allHistory: preset === 'all',
-                  range: recentRange(days),
-                });
+                if (preset !== undefined)
+                  applyPreset(preset === 'all' ? 'all' : Number(preset));
               }}
             >
-              {[7, 30, 90].map(days => (
+              {datePresets.map(days => (
                 <ToggleButton
                   id={String(days)}
                   key={days}
@@ -184,17 +191,9 @@ export function DashboardFilters({
                   iconStart={<ResetIcon />}
                   aria-label="Reset dashboard filters"
                   isDisabled={!canResetDashboard}
-                  onPress={() => {
-                    setDraftRange(recentRange(30));
-                    setRangeWarning(undefined);
-                    onChange({
-                      template: 'any',
-                      user: 'any',
-                      team: 'any',
-                      allHistory: false,
-                      range: recentRange(30),
-                    });
-                  }}
+                  onPress={() =>
+                    applyPreset(30, { template: 'any', user: 'any', team: 'any' })
+                  }
                 >
                   Reset
                 </Button>
