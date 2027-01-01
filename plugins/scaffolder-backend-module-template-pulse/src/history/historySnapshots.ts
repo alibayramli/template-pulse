@@ -1,14 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { CacheService } from '@backstage/backend-plugin-api';
 import { InputError } from '@backstage/errors';
-import type { ExecutionQuery } from '@abayramli/backstage-plugin-template-pulse-common';
+import type { ExecutionAnalytics } from '@abayramli/backstage-plugin-template-pulse-common';
 import { AuthorizeResult, type QueryPermissionResponse } from '@backstage/plugin-permission-common';
+import type { HistoryQuery } from './historySources';
 
 const TTL_MS = 120_000;
 export const MAX_SNAPSHOT_IDS = 50_000;
 const MAX_TOTAL_IDS = 200_000;
 const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
 type Snapshot = { ids: string[]; binding: string; expiresAt: number };
+export type SnapshotPage = { ids: string[]; page: ExecutionAnalytics['page'] };
 type Reservation = { count: number; bytes: number; caller: string; expiresAt: number; pending: boolean };
 
 async function cacheOperation<T>(operation: Promise<T>): Promise<T> {
@@ -26,7 +28,7 @@ async function cacheOperation<T>(operation: Promise<T>): Promise<T> {
 }
 
 export function snapshotBinding(
-  query: ExecutionQuery & { teamMembers?: string[] },
+  query: HistoryQuery,
   caller: string,
   decision: QueryPermissionResponse,
   limit: number,
@@ -63,7 +65,19 @@ export class HistorySnapshots {
     }
   }
 
-  async create(ids: string[], binding: string, caller: string): Promise<string | undefined> {
+  async setNextCursor(
+    page: ExecutionAnalytics['page'],
+    ids: string[] | undefined,
+    binding: string,
+    caller: string,
+  ) {
+    if (!page.hasMore || page.nextCursor) return;
+    const id = ids && await this.create(ids, binding, caller);
+    if (id) page.nextCursor = `${id}.${page.offset + page.limit}`;
+    else page.continuationUnavailable = true;
+  }
+
+  private async create(ids: string[], binding: string, caller: string): Promise<string | undefined> {
     this.prune();
     const callerEntries = [...this.reservations].filter(([, entry]) => entry.caller === caller);
     if (callerEntries.length >= 4) {
@@ -104,7 +118,7 @@ export class HistorySnapshots {
     }
   }
 
-  async read(cursor: string, binding: string): Promise<{ id: string; ids: string[]; offset: number }> {
+  async readPage(cursor: string, binding: string, limit: number): Promise<SnapshotPage> {
     this.prune();
     const match = /^([a-f0-9-]{36})\.(\d{1,6})$/.exec(cursor);
     const expired = () => new InputError('History cursor expired. Reload this view.');
@@ -121,6 +135,12 @@ export class HistorySnapshots {
     const offset = Number(match[2]);
     if (!record || record.expiresAt <= Date.now() || record.binding !== binding || offset > record.ids.length)
       throw expired();
-    return { id, ids: record.ids, offset };
+    const nextOffset = offset + limit;
+    const total = record.ids.length;
+    const page: ExecutionAnalytics['page'] = {
+      offset, limit, total, hasMore: nextOffset < total,
+    };
+    if (page.hasMore) page.nextCursor = `${id}.${nextOffset}`;
+    return { ids: record.ids.slice(offset, nextOffset), page };
   }
 }

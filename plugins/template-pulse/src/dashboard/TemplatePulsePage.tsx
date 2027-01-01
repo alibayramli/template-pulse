@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useApi, useAppSearchParams } from '@backstage/frontend-plugin-api';
 import {
   Alert,
@@ -16,6 +16,7 @@ import { executionsApiRef } from '../api/ExecutionsApi';
 import { AnalyticsDashboard } from './AnalyticsDashboard';
 import {
   readSelection,
+  updateSelection,
   writeSelection,
   type ChangeSelection,
 } from './dashboardState';
@@ -39,28 +40,16 @@ export function TemplatePulsePage() {
     () => readSelection(params, access),
     [params, access],
   );
-  const onChange: ChangeSelection = (changes, replace = false) => {
-    setShareMessage('');
-    setParams(
-      current => {
+  const onChange = useCallback<ChangeSelection>(
+    (changes, replace = false) => {
+      setShareMessage('');
+      setParams(current => {
         const previous = readSelection(current, access);
-        const table = { ...previous.table, page: 1 };
-        if (changes.view || changes.scope) {
-          table.column = 'total';
-          table.direction = 'descending';
-        }
-        const keepRunPage = changes.table ||
-          (changes.view && changes.search === undefined && !changes.scope);
-        return writeSelection(current, {
-          ...previous,
-          runOffset: keepRunPage ? previous.runOffset : 0,
-          table,
-          ...changes,
-        });
-      },
-      { replace },
-    );
-  };
+        return writeSelection(current, updateSelection(previous, changes));
+      }, { replace });
+    },
+    [access, setParams],
+  );
   useEffect(() => {
     const controller = new AbortController();
     setError(undefined);
@@ -108,15 +97,7 @@ export function TemplatePulsePage() {
             selectedKeys={[selection.scope]}
             onSelectionChange={keys => {
               const scope = [...keys][0];
-              if (scope === 'all') onChange({ scope: 'all' });
-              else if (scope === 'mine')
-                onChange({
-                  scope: 'mine',
-                  user: 'any',
-                  team: 'any',
-                  view:
-                    selection.view === 'users' ? 'templates' : selection.view,
-                });
+              if (scope === 'all' || scope === 'mine') onChange({ scope });
             }}
           >
             {access?.canReadAll && (

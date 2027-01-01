@@ -198,7 +198,7 @@ function metricsQuery(
     result
       .select(
         db.raw(`${groupColumn} AS id`),
-        db.raw('MAX(created_at) AS last_run'),
+        db.raw('MAX(created_at) AS run_at'),
       )
       .select(db.raw(group === 'template'
         ? 'MAX(CASE WHEN latest_rank = 1 THEN template_name END) AS name'
@@ -243,17 +243,15 @@ export async function readSummaryAndRollups(
   // Materialize completion timings once for the three aggregations.
   const executions = executionProjection(db, filteredRuns, postgres, 'metrics');
   const metricSource = db.select('*').from('filtered_runs');
-  // PostgreSQL resolves bare NULLs in these subqueries as text before UNION ALL.
+  // The summary needs the oldest run, while each group needs its latest run.
   const summaryQuery = metricsQuery(db, metricSource, postgres)
-    .select(db.raw('MIN(created_at) AS oldest_at'))
-    .select(db.raw("'summary' AS kind, NULL AS id, NULL AS name, MAX(created_at) AS last_run"));
+    .select(db.raw("'summary' AS kind, NULL AS id, NULL AS name, MIN(created_at) AS run_at"));
   const groupedMetrics = (kind: 'template' | 'user') => metricsQuery(db, metricSource, postgres, kind)
-    .select(db.raw('MIN(created_at) AS oldest_at'))
     .select(db.raw('? AS kind', [kind]))
     .orderBy('total', 'desc').orderBy('id').limit(maxHistoryRows + 1);
   const metricColumns = [
     'total', 'completed', 'failed', 'cancelled', 'active', 'users', 'templates',
-    'timed_completed', 'average_ms', 'p95_ms', 'oldest_at', 'kind', 'id', 'name', 'last_run',
+    'timed_completed', 'average_ms', 'p95_ms', 'kind', 'id', 'name', 'run_at',
   ];
   const metricRows = await run(db.withMaterialized('filtered_runs', executions)
     .from(summaryQuery.as('summary')).select(metricColumns)
@@ -269,7 +267,7 @@ export async function readSummaryAndRollups(
       .map(row => ({
         id: row.id as string,
         name: executionRollupName(kind, row.id, row.name),
-        lastRun: isoDate(row.last_run),
+        lastRun: isoDate(row.run_at),
         ...mapMetrics(row),
       }))
       .sort(compareExecutionRollups);
@@ -281,7 +279,7 @@ export async function readSummaryAndRollups(
       templates: templateRows.length > maxHistoryRows,
       users: userRows.length > maxHistoryRows,
     },
-    oldestAt: summaryRow.oldest_at ? isoDate(summaryRow.oldest_at) : undefined,
+    oldestAt: summaryRow.run_at ? isoDate(summaryRow.run_at) : undefined,
   };
 }
 

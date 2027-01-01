@@ -117,15 +117,11 @@ export function readSelection(
     template: value('template', 'any'),
     user: scope === 'all' ? value('user', 'any') : 'any',
     team: scope === 'all' ? value('team', 'any') : 'any',
-    status: statusOptions.some(option => option.id === status)
-      ? status!
-      : 'any',
+    status: statusOptions.find(option => option.id === status)?.id ?? 'any',
     search: value('q', '', 200),
     runOffset: Number.isSafeInteger(runOffset) && runOffset > 0 ? runOffset : 0,
     runPageSize: runPageSizes.includes(runPageSize) ? runPageSize : 20,
-    sortBy: executionSortFields.includes(sortBy as ExecutionSortField)
-      ? (sortBy as ExecutionSortField)
-      : 'createdAt',
+    sortBy: executionSortFields.find(field => field === sortBy) ?? 'createdAt',
     sortDirection:
       params.get('sortDirection') === 'ascending' ? 'ascending' : 'descending',
     table: {
@@ -142,60 +138,58 @@ export function readSelection(
   };
 }
 
+export function updateSelection(
+  previous: DashboardSelection,
+  changes: Partial<DashboardSelection>,
+): DashboardSelection {
+  const table = { ...previous.table, page: 1 };
+  if (changes.view || changes.scope) {
+    table.column = 'total';
+    table.direction = 'descending';
+  }
+  const keepRunPage =
+    changes.table ||
+    (changes.view && changes.search === undefined && !changes.scope);
+  return {
+    ...previous,
+    runOffset: keepRunPage ? previous.runOffset : 0,
+    table,
+    ...changes,
+  };
+}
+
 export function writeSelection(
   params: URLSearchParams,
   selection: DashboardSelection,
 ) {
   const next = new URLSearchParams(params);
-  for (const key of [
-    'scope',
-    'from',
-    'to',
-    'allTime',
-    'template',
-    'user',
-    'team',
-    'status',
-    'q',
-    'runOffset',
-    'runPageSize',
-    'view',
-    'sortBy',
-    'sortDirection',
-    'tableSort',
-    'tableDirection',
-    'page',
-    'pageSize',
-  ])
+  function set(
+    key: string,
+    value: string | number | boolean | undefined,
+    defaultValue?: string | number | boolean,
+  ) {
     next.delete(key);
-  next.set('scope', selection.scope);
-  next.set('from', selection.range.start.toString());
-  next.set('to', selection.range.end.toString());
-  if (selection.allHistory) next.set('allTime', 'true');
-  if (selection.template !== 'any') next.set('template', selection.template);
-  if (selection.scope === 'all' && selection.user !== 'any')
-    next.set('user', selection.user);
-  if (selection.scope === 'all' && selection.team !== 'any')
-    next.set('team', selection.team);
-  if (selection.status !== 'any') next.set('status', selection.status);
-  if (selection.search) next.set('q', selection.search);
-  if (selection.runOffset) next.set('runOffset', String(selection.runOffset));
-  if (selection.runPageSize !== 20)
-    next.set('runPageSize', String(selection.runPageSize));
-  if (selection.sortBy !== 'createdAt') next.set('sortBy', selection.sortBy);
-  if (selection.sortDirection !== 'descending')
-    next.set('sortDirection', selection.sortDirection);
-  if (selection.view !== 'runs') {
-    const { column, direction, page, pageSize } = selection.table;
-    if (column !== 'total') next.set('tableSort', column);
-    if (direction !== 'descending') next.set('tableDirection', direction);
-    if (page > 1) next.set('page', String(page));
-    if (pageSize !== 10) next.set('pageSize', String(pageSize));
+    if (value !== undefined && value !== defaultValue) next.set(key, String(value));
   }
-  if (
-    selection.view !== 'templates' &&
-    (selection.view !== 'users' || selection.scope === 'all')
-  )
-    next.set('view', selection.view);
+  const { scope, range, view } = selection;
+  const table = view === 'runs' ? undefined : selection.table;
+  set('scope', scope);
+  set('from', range.start.toString());
+  set('to', range.end.toString());
+  set('allTime', selection.allHistory, false);
+  set('template', selection.template, 'any');
+  set('user', scope === 'all' ? selection.user : undefined, 'any');
+  set('team', scope === 'all' ? selection.team : undefined, 'any');
+  set('status', selection.status, 'any');
+  set('q', selection.search, '');
+  set('runOffset', selection.runOffset, 0);
+  set('runPageSize', selection.runPageSize, 20);
+  set('sortBy', selection.sortBy, 'createdAt');
+  set('sortDirection', selection.sortDirection, 'descending');
+  set('tableSort', table?.column, 'total');
+  set('tableDirection', table?.direction, 'descending');
+  set('page', table?.page, 1);
+  set('pageSize', table?.pageSize, 10);
+  set('view', view === 'users' && scope === 'mine' ? undefined : view, 'templates');
   return next;
 }

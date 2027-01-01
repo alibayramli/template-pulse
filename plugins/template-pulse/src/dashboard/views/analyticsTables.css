@@ -57,10 +57,8 @@
 }
 
 /* Separate right-aligned metrics from the following left-aligned column. */
-.template-pulse-analytics-rollup-table th:last-child,
-.template-pulse-analytics-rollup-table td:last-child,
-.template-pulse-analytics-runs-table th:last-child,
-.template-pulse-analytics-runs-table td:last-child {
+.template-pulse-analytics-table th:last-child,
+.template-pulse-analytics-table td:last-child {
   padding-left: 32px;
 }
 
@@ -94,7 +92,6 @@
   white-space: nowrap;
 }
 
-.template-pulse-analytics-entity,
 .template-pulse-analytics-date,
 .template-pulse-analytics-duration {
   display: flex;

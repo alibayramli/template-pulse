@@ -9,6 +9,9 @@ import type {
   ScaffolderTask,
 } from '@backstage/plugin-scaffolder-common';
 
+// The HTTP response includes createdBy even though ScaffolderTask omits it.
+export type ListedTask = ScaffolderTask & { createdBy?: string };
+
 async function readBody(
   response: Response,
   maxBytes: number,
@@ -58,9 +61,9 @@ export class ScaffolderTasksClient {
   ) {}
 
   async listTasks(
-    request: { createdBy?: string; limit?: number; offset?: number },
-    options: { credentials: BackstageCredentials; signal?: AbortSignal },
-  ): Promise<{ items: ScaffolderTask[]; totalItems?: number }> {
+    request: { createdBy?: string; limit: number; offset: number },
+    options: { credentials: BackstageCredentials; signal: AbortSignal },
+  ): Promise<{ items: ListedTask[]; totalItems?: number }> {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(request)) {
       if (value !== undefined) params.set(key, String(value));
@@ -78,8 +81,8 @@ export class ScaffolderTasksClient {
     request: { taskId: string },
     options: {
       credentials: BackstageCredentials;
-      signal?: AbortSignal;
-      onBytes?: (size: number) => void;
+      signal: AbortSignal;
+      onBytes: (size: number) => void;
     },
   ): Promise<LogEvent[]> {
     return this.get(
@@ -95,13 +98,9 @@ export class ScaffolderTasksClient {
     endpoint: string,
     credentials: BackstageCredentials,
     maxBytes: number,
-    requestSignal?: AbortSignal,
+    signal: AbortSignal,
     onBytes?: (size: number) => void,
   ) {
-    const timeout = AbortSignal.timeout(30_000);
-    const signal = requestSignal
-      ? AbortSignal.any([requestSignal, timeout])
-      : timeout;
     signal.throwIfAborted();
     const baseUrl = await this.options.discovery.getBaseUrl('scaffolder');
     const { token } = await this.options.auth.getPluginRequestToken({
